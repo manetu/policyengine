@@ -21,3 +21,6 @@ pytest-report.xml
 allure-results/
 allure-report/
 allure-history/
+
+# Downloaded ONNX model cache (fetched by knowledge/fetch_model.py)
+knowledge/.model-cache/

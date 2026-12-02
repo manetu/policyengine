@@ -1,0 +1,10 @@
+{
+  "repo": "nomic-ai/nomic-embed-text-v1.5",
+  "revision": "main",
+  "base_url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/main",
+  "files": {
+    "tokenizer.json":              {"path": "tokenizer.json",              "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"},
+    "model_quantized.onnx":        {"path": "onnx/model_quantized.onnx",   "sha256": "b4342336debaea79de872370664b0aaeb67dea4605513d00ee236ea871a81f27"},
+    "model_fp16.onnx":             {"path": "onnx/model_fp16.onnx",        "sha256": "cf5b5a86edb00f895561803cfc04729090a958340b8ca2ad76c143f565f6bb04"}
+  }
+}
