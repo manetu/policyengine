@@ -25,6 +25,7 @@ See [Installing the CLI](/getting-started/installation#installing-the-cli) withi
 | <IconText icon="lint">[`lint`](/reference/cli/lint)</IconText> | Validate YAML and lint Rego code |
 | <IconText icon="test">[`test`](/reference/cli/test)</IconText> | Test policy decisions and mappers |
 | <IconText icon="serve">[`serve`](/reference/cli/serve)</IconText> | Run a policy decision point server |
+| <IconText icon="security">[`audit`](/reference/cli/audit)</IconText> | Verify and inspect audit tamper-evidence: bundles (offline), or completeness (online, anchor-authoritative) |
 | <IconText icon="version">[`version`](/reference/cli/version)</IconText> | Print the version of mpe |
 
 ## Quick Examples
@@ -53,11 +54,21 @@ mpe test decision -b my-domain.yml -i input.json
 mpe serve -b my-domain.yml --port 9000
 ```
 
+### Verify an Audit Bundle
+
+```bash
+mpe audit bundle verify -k notary-public-key.pem bundle.mpeb
+```
+
 ## Environment Variables
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `MPE_CLI_OPA_FLAGS` | Additional OPA flags | `--v0-compatible` |
+| `MPE_IMMUDB_PASSWORD` | immudb password for `mpe audit completeness` (alternative to `--immudb-password`) | |
+| `MPE_S3_SECRET_ACCESS_KEY` | S3 secret access key for `mpe audit completeness` (alternative to `--s3-secret-access-key`) | |
+| `MPE_S3_SESSION_TOKEN` | S3 session token for temporary credentials in `mpe audit completeness` (alternative to `--s3-session-token`) | |
+| `MPE_NOTARY_AUTH_HEADER` | Authorization header for notary-proxy requests in `mpe audit completeness` (alternative to `--notary-auth-header`) | |
 | `MPE_LOG_LEVEL` | Logging level | `info` |
 | `MPE_LOG_FORMATTER` | Log format (`json` or `text`) | `json` |
 

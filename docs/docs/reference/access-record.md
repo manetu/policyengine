@@ -204,14 +204,16 @@ Individual policy identification within a bundle.
 ```json
 {
   "mrn": "string",
-  "fingerprint": "bytes"
+  "fingerprint": "bytes",
+  "fingerprint_alg": "enum"
 }
 ```
 
-| Field         | Type   | Description                                      |
-|---------------|--------|--------------------------------------------------|
-| `mrn`         | string | The policy's Manetu Resource Notation identifier |
-| `fingerprint` | bytes  | Cryptographic hash of the policy content         |
+| Field             | Type   | Description                                                                 |
+|-------------------|--------|-----------------------------------------------------------------------------|
+| `mrn`             | string | The policy's Manetu Resource Notation identifier                            |
+| `fingerprint`     | bytes  | Cryptographic hash of the policy content                                    |
+| `fingerprint_alg` | enum   | The hash algorithm of `fingerprint` (`SHA_256` for a 32-byte fingerprint the engine computes; `HASH_ALGORITHM_UNSPECIFIED` when `fingerprint` is empty or any other length) |
 
 The combination of `mrn` and `fingerprint` uniquely identifies the exact policy version that was evaluated. This is critical for forensic analysis—even after policies are updated, you can determine exactly which version produced a particular decision.
 

@@ -44,7 +44,7 @@ mpe --help
 
 **Alternative install methods:**
 
-- **From source (requires Go 1.21+):** `go install github.com/manetu/policyengine/cmd/mpe@latest`
+- **From source (requires Go 1.27+):** `go install github.com/manetu/policyengine/cmd/mpe@latest`
 - **Binary download:** See [releases](https://github.com/manetu/policyengine/releases)
 
 For detailed installation instructions, see the following pages.

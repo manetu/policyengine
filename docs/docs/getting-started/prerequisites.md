@@ -34,7 +34,7 @@ If you're building `mpe` from source or using the [embedded Go library](/integra
 
 ### Go
 
-Go 1.21 or later is required.
+Go 1.27 or later is required (see the `go` directive in `go.mod`).
 
 **Installation:**
 
@@ -46,7 +46,7 @@ Verify installation:
 
 ```bash
 go version
-# go version go1.21.0 darwin/arm64
+# go version go1.27.0 darwin/arm64
 ```
 
 ## Optional Tools
