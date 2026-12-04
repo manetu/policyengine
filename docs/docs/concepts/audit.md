@@ -122,6 +122,48 @@ The Premium PolicyEngine integrates directly with ElasticSearch, providing:
 - **Built-in analytics**: Pre-configured dashboards for access patterns
 - **Alerting**: Configure alerts for anomalous patterns
 
+## Tamper-Evidence & Verification <FeatureChip variant="premium" />
+
+Building on the integration above, the Premium Edition can additionally notarize the
+audit trail: batches of AccessRecords are sealed into signed Merkle batch roots and anchored to an
+external, tamper-evident store (immudb or S3-compatible object storage with Object Lock — a deployment configures exactly one). This
+turns "the log says X" into a claim a third party can independently check, without trusting the
+deployment itself.
+
+Two checks cover the two halves of that story:
+
+- **Per-record integrity, offline** — fetch a self-contained **verification bundle** (a binary
+  `.mpeb` file) for a record (or a set of records) and check it entirely offline, with
+  `mpe audit bundle verify`. A record carries no signature of its own: it is proven by its hash and
+  a Merkle inclusion proof under a signed batch root. See the
+  [Verification Bundle Schema](/reference/verification-bundle-schema) for the bundle format and
+  algorithm; `mpe audit bundle inspect` renders a bundle readable.
+- **Completeness, online** — a static bundle can prove a record wasn't *modified*, but not that
+  a record wasn't silently *deleted* from outside its own contents. `mpe audit completeness` dials
+  the anchor backend and a live deployment directly to prove that negative across a time window.
+
+The `mpe audit` commands ship in the Community `mpe` CLI at no cost; what's Premium is the notary that
+produces the artifacts they verify (batch sealing, signing, and anchoring). See the
+[`mpe audit` CLI reference](/reference/cli/audit) for full usage.
+
+Terms used here and in that reference (notary, anchor, partition, batch root, heartbeat root, and
+others) are defined under [Key terms](/reference/cli/audit#key-terms).
+
+### What the evidence proves
+
+The evidence proves the **integrity and completeness of everything that reached the notary's input log and was
+sealed**: no sealed record was modified, removed or reordered afterwards. It does **not** prove that every
+authorization decision produced a record: a record can be lost before it reaches the log (for example at the
+producer under weak acknowledgement settings, by being dropped under back-pressure, or when the producing process is
+killed with records still queued). For audit-grade deployments, run the access-log producer so that a record is
+acknowledged only after it is durably replicated and is never dropped in favor of progress, with a replicated input log. A record that was retried may legitimately appear more than once; verifiers
+report that informationally when the copies are identical. The
+[Audit Integrity Specification](/reference/audit-integrity-spec#what-the-evidence-proves) states this precisely.
+
+The verifier is open source so that an auditor does not have to trust the vendor's word for any of this. The
+[Audit Integrity Specification](/reference/audit-integrity-spec) states the trust model and every rule precisely enough
+to review the reference implementation, or to write an independent verifier from the specification alone.
+
 ## Use Cases
 
 ### Compliance Reporting
@@ -356,3 +398,6 @@ For the complete AccessRecord schema including all fields, types, and enumeratio
 - **[Policy Conjunction](/concepts/policy-conjunction)**: The phases recorded in AccessRecords
 - **[Policies](/concepts/policies)**: The policies referenced in AccessRecords
 - **[Reading Access Records](/guides/reading-access-records)**: Step-by-step guide to interpreting AccessRecord output
+- **[mpe audit CLI Reference](/reference/cli/audit)**: Offline bundle verification and online completeness scanning
+- **[Audit Integrity Specification](/reference/audit-integrity-spec)**: The normative trust model, byte-level rules and completeness algorithm
+- **[Verification Bundle Schema](/reference/verification-bundle-schema)**: The bundle format `mpe audit bundle verify` checks

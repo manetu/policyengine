@@ -162,7 +162,7 @@ mpe serve -b my-domain.yml
 ## Docker Usage
 
 ```dockerfile
-FROM golang:1.21-alpine as builder
+FROM golang:1.27-alpine as builder
 WORKDIR /app
 COPY . .
 RUN go build -o mpe ./cmd/mpe

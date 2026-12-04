@@ -19,7 +19,7 @@
 //
 // # Custom Implementations
 //
-// To implement a custom access log (e.g., for Kafka, database, or cloud logging):
+// To implement a custom access log (e.g., for a message queue, database, or cloud logging):
 //
 //  1. Implement the [Factory] interface to create stream instances
 //  2. Implement the [Stream] interface to handle record delivery
@@ -27,14 +27,14 @@
 //
 // Example:
 //
-//	type KafkaFactory struct { brokers []string }
+//	type QueueFactory struct { brokers []string }
 //
-//	func (f *KafkaFactory) NewStream() (accesslog.Stream, error) {
-//	    producer, err := kafka.NewProducer(f.brokers)
+//	func (f *QueueFactory) NewStream() (accesslog.Stream, error) {
+//	    producer, err := queue.NewProducer(f.brokers)
 //	    if err != nil {
 //	        return nil, err
 //	    }
-//	    return &KafkaStream{producer: producer}, nil
+//	    return &QueueStream{producer: producer}, nil
 //	}
 //
 // # Record Format
