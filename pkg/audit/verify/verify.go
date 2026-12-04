@@ -1,0 +1,785 @@
+//
+//  Copyright © Manetu Inc. All rights reserved.
+//
+
+package verify
+
+import (
+	"bytes"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/manetu/policyengine/internal/audit/auditcore"
+	notaryv1 "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
+)
+
+// IntegrityStatus is the per-record outcome of [VerifyBundle].
+type IntegrityStatus string
+
+// Possible per-record outcomes. A record is proven by its leaf hash plus a
+// Merkle inclusion under a signed root; there is no per-record signature, so a
+// record either verifies or it does not.
+const (
+	StatusVerified IntegrityStatus = "verified"
+	StatusTampered IntegrityStatus = "tampered"
+)
+
+// ChainStatus is the outcome of the root-chain check.
+type ChainStatus string
+
+// Possible root-chain outcomes. ChainCaveat is a non-fatal warning: a root names
+// a predecessor that is not in the bundle, so only an online walk can confirm
+// that link.
+const (
+	ChainOK     ChainStatus = "ok"
+	ChainFailed ChainStatus = "failed"
+	ChainCaveat ChainStatus = "caveat"
+)
+
+// SetStatus is the overall bundle-verification outcome.
+type SetStatus string
+
+// Possible overall outcomes.
+const (
+	// SetComplete means every bundled record verified and nothing in the bundle
+	// failed. It says nothing about records the bundle does not contain; see
+	// "What a bundle cannot show" in the package documentation.
+	SetComplete   SetStatus = "complete"
+	SetIncomplete SetStatus = "incomplete"
+)
+
+// RecordResult is one bundled record's verification outcome.
+type RecordResult struct {
+	RecordID string
+	Status   IntegrityStatus
+	Detail   string
+	// MerkleOK is nil when the inclusion proof was not checked (an earlier
+	// check failed).
+	MerkleOK *bool
+	// RootID is the root the record claims to be sealed under.
+	RootID string
+	// LeafHash is the leaf hash recomputed from the record's record_pb.
+	LeafHash  []byte
+	Partition uint32
+	Offset    int64
+}
+
+// DuplicatePosition is one place a duplicated record id appears.
+type DuplicatePosition struct {
+	RootID    string
+	Partition uint32
+	Offset    int64
+	LeafHash  []byte
+}
+
+// DuplicateID describes a record id that occurs at more than one position. When
+// Identical, every occurrence has the same leaf hash: an at-least-once producer
+// retry, benign and informational. Otherwise it is an anomaly (a relabelling or
+// substitution looks like this) and the counter-example is Positions, which
+// carries each conflicting leaf.
+type DuplicateID struct {
+	RecordID  string
+	Identical bool
+	Positions []DuplicatePosition
+}
+
+// RequireAnchor selects which optional anchor types must be present and keyed,
+// turning an absent or unkeyed anchor into a hard failure instead of a skip.
+type RequireAnchor struct {
+	Immudb bool
+	S3     bool
+}
+
+// Options carries the out-of-band trust roots and policy flags for
+// [VerifyBundle].
+type Options struct {
+	// ImmudbPublicKey is the immudb server's signing key (out-of-band), or nil
+	// to skip immudb anchor validation. It must be a bare key from
+	// [ParsePublicKey], not a Keyring.
+	ImmudbPublicKey interface{}
+	// RequireAnchor makes a root's anchor mandatory: a missing or unverifiable
+	// one fails instead of being skipped. ExpectedImmudbDatabase and
+	// ExpectedS3Bucket each imply their backend's requirement.
+	RequireAnchor RequireAnchor
+	// RequireChain elevates a root-chain caveat (a root whose prev_root_id names
+	// a predecessor that is not in the bundle) to a failure.
+	RequireChain bool
+	// ExpectedRecordID is the record id the auditor asked about. The bundle must
+	// contain a verified record whose record_pb embeds this id.
+	ExpectedRecordID string
+	// ExpectedImmudbDatabase pins the immudb database the anchor must be for.
+	// It requires ImmudbPublicKey (otherwise the anchor is never checked and
+	// the pin never compared; VerifyBundle returns an error) and implies
+	// RequireAnchor.Immudb, so a bundle with the anchor stripped fails.
+	ExpectedImmudbDatabase string
+	// ExpectedS3Bucket pins the S3 bucket an anchor must name. The signed root
+	// does not name a bucket, so unless it is set the anchor's bucket is
+	// whatever the bundle says. It implies RequireAnchor.S3, so a bundle with
+	// the anchor stripped fails.
+	ExpectedS3Bucket string
+	// MaxAnchorDelay bounds how long after a root was sealed its immudb anchor
+	// may have been written. Zero selects [DefaultMaxAnchorDelay];
+	// [NoAnchorDelayLimit] disables the check. It applies only when
+	// ImmudbPublicKey is set.
+	MaxAnchorDelay time.Duration
+}
+
+// AnchorCounts tallies per-root anchor outcomes.
+type AnchorCounts struct {
+	Verified, Failed, Skipped, Total int
+	// Consistent counts roots whose anchor is self-consistent only (s3).
+	Consistent int
+}
+
+// AnchorSetState is the aggregate of an [AnchorCounts].
+type AnchorSetState string
+
+// Possible aggregate anchor states across the roots of a bundle.
+const (
+	AnchorSetVerified AnchorSetState = "verified"
+	// AnchorSetConsistent: every root's anchor is self-consistent with the
+	// bundle (s3); existence is not shown.
+	AnchorSetConsistent AnchorSetState = "consistent"
+	AnchorSetFailed     AnchorSetState = "failed"
+	AnchorSetSkipped    AnchorSetState = "skipped"
+	AnchorSetPartial    AnchorSetState = "partial"
+)
+
+// State is FAILED if any root failed; VERIFIED if every root verified;
+// CONSISTENT if every root is consistent; PARTIAL if some verified or are
+// consistent and the rest were skipped; otherwise SKIPPED.
+func (c AnchorCounts) State() AnchorSetState {
+	switch {
+	case c.Failed > 0:
+		return AnchorSetFailed
+	case c.Total > 0 && c.Verified == c.Total:
+		return AnchorSetVerified
+	case c.Total > 0 && c.Consistent == c.Total:
+		return AnchorSetConsistent
+	case c.Verified > 0 || c.Consistent > 0:
+		return AnchorSetPartial
+	default:
+		return AnchorSetSkipped
+	}
+}
+
+// Detail renders the counts, e.g. "0 verified, 0 failed, 3 skipped across 3 root(s)".
+func (c AnchorCounts) Detail() string {
+	if c.Consistent > 0 {
+		return fmt.Sprintf("%d verified, %d consistent, %d failed, %d skipped across %d root(s)", c.Verified, c.Consistent, c.Failed, c.Skipped, c.Total)
+	}
+	return fmt.Sprintf("%d verified, %d failed, %d skipped across %d root(s)", c.Verified, c.Failed, c.Skipped, c.Total)
+}
+
+// Result is the outcome of [VerifyBundle].
+type Result struct {
+	// ExitCode is the process exit code of `mpe` bundle verification: 0 =
+	// complete and verified, 1 = tampered or failed. Informational findings
+	// (identical duplicate ids) never change it.
+	ExitCode int
+	Records  []RecordResult
+	// DistinctRecords is the number of distinct non-empty record ids in
+	// Records, verified or not: a record id that occurs at several positions
+	// counts once.
+	DistinctRecords int
+	// RootSigOK is true when the bundle has at least one root and every root's
+	// envelope verified (rules 1 to 5), its root_id was recomputed correctly, and
+	// its digests have the length its hash_alg requires.
+	RootSigOK bool
+	// RootSigMissing is true when the bundle carries no signed roots at all.
+	RootSigMissing bool
+	// RootFailures describes every root whose envelope was rejected, keyed by
+	// root_id, with the failure kind.
+	RootFailures map[string]*EnvelopeError
+	// RootIDMismatches describes every root whose id is not the one recomputed
+	// from its signed fields, or that cannot be recomputed.
+	RootIDMismatches []string
+	// HashAlgProblem is non-empty when hash_alg is mixed within the bundle
+	// (rule 6).
+	HashAlgProblem string
+	ChainStatus    ChainStatus
+	ChainDetail    string
+	// FloorOK is the retention floor of the oldest root, under that root's own
+	// policy: true while its records must still exist at the trusted time, false
+	// once the floor has passed (an absence would then be authorized). false is
+	// informational and does not change ExitCode. FloorOK is nil when any root's
+	// retention policy could not be evaluated; callers must treat nil as a
+	// failure.
+	FloorOK *bool
+	// SetStatus and ExitCode are two views of one verdict: SetComplete if and
+	// only if ExitCode is 0.
+	SetStatus SetStatus
+	// AnchorCmds maps "immudb <root_id>" and "s3 <root_id>" to a line an auditor
+	// can use to look the anchor up independently: for immudb, a reference
+	// (database and tx_id, with the proof's hash and length in a comment); for S3,
+	// an aws s3api head-object command. It is informational and never verified.
+	AnchorCmds map[string]string
+	// ImmudbResult / S3Result are the aggregate anchor summaries: set for a
+	// failure or when every root verified (consistent for s3); ImmudbCounts and
+	// S3Counts are the authoritative per-root view.
+	ImmudbResult *ImmudbResult
+	S3Result     *S3Result
+	ImmudbCounts *AnchorCounts
+	S3Counts     *AnchorCounts
+	// ExpectedRecordMissing is true when Options.ExpectedRecordID was set and no
+	// verified record embeds that id.
+	ExpectedRecordMissing bool
+	// Roots maps root_id to every root whose envelope verified.
+	Roots map[string]*VerifiedEnvelope
+
+	// Duplicates lists record ids found at more than one position, identical
+	// (informational) and conflicting (anomaly) alike, sorted by id.
+	Duplicates []DuplicateID
+	// DuplicateRequested lists ids repeated in requested_ids. This is a
+	// different finding from Duplicates: it is about the unsigned request, not
+	// the evidence, and it fails the bundle.
+	DuplicateRequested []string
+	// RequestedPresent is true when the bundle declares requested_ids;
+	// RequestedCount is the number of distinct ids declared. MissingRequested
+	// are declared ids absent from the records; Unrequested are bundled ids
+	// not declared. Either being non-empty fails the bundle.
+	RequestedPresent bool
+	RequestedCount   int
+	MissingRequested []string
+	Unrequested      []string
+}
+
+// Conflicts returns the duplicate ids whose leaf hashes differ (anomalies).
+func (r Result) Conflicts() []DuplicateID {
+	var out []DuplicateID
+	for _, d := range r.Duplicates {
+		if !d.Identical {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// Informational returns the duplicate ids whose occurrences are identical
+// (benign, at-least-once producer retries).
+func (r Result) Informational() []DuplicateID {
+	var out []DuplicateID
+	for _, d := range r.Duplicates {
+		if d.Identical {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func tamper(detail string) (IntegrityStatus, string) { return StatusTampered, detail }
+
+// verifyRecord checks one bundled record against the verified roots (everything
+// except the cross-record duplicate rule).
+func verifyRecord(rec *notaryv1.BundledRecord, roots map[string]*VerifiedEnvelope, rootFailures map[string]*EnvelopeError) RecordResult {
+	rr := RecordResult{RecordID: rec.GetRecordId(), RootID: rec.GetRootId(), Offset: rec.GetProof().GetOffset(), Partition: rec.GetProof().GetPartition()}
+	fail := func(detail string) RecordResult {
+		rr.Status, rr.Detail = tamper(detail)
+		return rr
+	}
+	if rec.GetRecordId() == "" {
+		return fail("record_id binding failed: bundled record carries no record_id")
+	}
+	alg := rec.GetHashAlg()
+	if !auditcore.SupportedHashAlg(alg) {
+		return fail(fmt.Sprintf("record hash_alg %s is unspecified or unsupported", alg))
+	}
+	if len(rec.GetRecordPb()) == 0 {
+		return fail("record cannot be verified: record_pb is missing")
+	}
+	computed, err := auditcore.Digest(alg, rec.GetRecordPb())
+	if err != nil {
+		return fail(err.Error())
+	}
+	rr.LeafHash = computed
+	if !bytes.Equal(computed, rec.GetLeafHash()) {
+		return fail("leaf hash mismatch: record_pb has been modified")
+	}
+	embedded, err := accessRecordMetadataID(rec.GetRecordPb())
+	if err != nil {
+		return fail("record_id binding failed: record_pb does not decode as an AccessRecord")
+	}
+	if embedded == "" || embedded != rec.GetRecordId() {
+		return fail(fmt.Sprintf("record_id mismatch: bundle claims %q but record_pb's embedded metadata.id is %q",
+			escapeControl(clip(rec.GetRecordId())), escapeControl(clip(embedded))))
+	}
+	root, ok := roots[rec.GetRootId()]
+	if !ok {
+		if ef, failed := rootFailures[rec.GetRootId()]; failed {
+			return fail("the record's signed root was rejected: " + ef.Error())
+		}
+		return fail(fmt.Sprintf("the record's root %q is not among the bundle's signed roots", clip(rec.GetRootId())))
+	}
+	if root.Root.GetHashAlg() != alg {
+		return fail(fmt.Sprintf("record hash_alg %s differs from its signed root's %s", alg, root.Root.GetHashAlg()))
+	}
+	if why := checkMerkleInclusion(root.Root, rec); why != "" {
+		f := false
+		rr.MerkleOK = &f
+		return fail("merkle inclusion failed: " + why)
+	}
+	t := true
+	rr.MerkleOK = &t
+	rr.Status, rr.Detail = StatusVerified, "leaf hash and merkle inclusion under the signed root verified"
+	return rr
+}
+
+// classifyDuplicates applies verifier rule 7 over the bundled records, marking
+// every occurrence of a conflicting id as tampered. It returns the duplicate
+// groups sorted by id.
+func classifyDuplicates(results []RecordResult) []DuplicateID {
+	byID := make(map[string][]int)
+	for i, r := range results {
+		if r.RecordID == "" || r.LeafHash == nil || r.Status != StatusVerified {
+			// A record that already failed keeps its own failure; it takes no
+			// part in the duplicate rule, so it cannot be reported as an
+			// informational duplicate or have its detail replaced.
+			continue
+		}
+		byID[r.RecordID] = append(byID[r.RecordID], i)
+	}
+	var out []DuplicateID
+	for id, idxs := range byID {
+		if len(idxs) < 2 {
+			continue
+		}
+		d := DuplicateID{RecordID: id, Identical: true}
+		first := results[idxs[0]].LeafHash
+		for _, i := range idxs {
+			r := results[i]
+			if !bytes.Equal(r.LeafHash, first) {
+				d.Identical = false
+			}
+			d.Positions = append(d.Positions, DuplicatePosition{RootID: r.RootID, Partition: r.Partition, Offset: r.Offset, LeafHash: r.LeafHash})
+		}
+		sort.SliceStable(d.Positions, func(a, b int) bool {
+			pa, pb := d.Positions[a], d.Positions[b]
+			if pa.Partition != pb.Partition {
+				return pa.Partition < pb.Partition
+			}
+			return pa.Offset < pb.Offset
+		})
+		if !d.Identical {
+			// Built once per id: a hostile bundle may repeat one id many times.
+			detail := fmt.Sprintf("record id %q appears with %d different leaf hashes (relabelling or substitution): %s",
+				escapeControl(clip(id)), distinctHashes(d.Positions), describePositions(d.Positions))
+			for _, i := range idxs {
+				results[i].Status = StatusTampered
+				results[i].Detail = detail
+			}
+		}
+		out = append(out, d)
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].RecordID < out[b].RecordID })
+	return out
+}
+
+func distinctHashes(ps []DuplicatePosition) int {
+	seen := map[string]bool{}
+	for _, p := range ps {
+		seen[string(p.LeafHash)] = true
+	}
+	return len(seen)
+}
+
+// maxDescribedPositions bounds how many positions a detail string lists; the
+// full set stays in DuplicateID.Positions.
+const maxDescribedPositions = 8
+
+func describePositions(ps []DuplicatePosition) string {
+	var sb strings.Builder
+	for i, p := range ps {
+		if i == maxDescribedPositions {
+			fmt.Fprintf(&sb, "; and %d more", len(ps)-i)
+			break
+		}
+		if i > 0 {
+			sb.WriteString("; ")
+		}
+		fmt.Fprintf(&sb, "(partition %d, offset %d) leaf_hash %s", p.Partition, p.Offset, hex.EncodeToString(p.LeafHash))
+	}
+	return sb.String()
+}
+
+func orderedRoots(roots map[string]*VerifiedEnvelope) []string {
+	ids := make([]string, 0, len(roots))
+	for id := range roots {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	sort.SliceStable(ids, func(i, j int) bool { return roots[ids[i]].Root.GetFromSeq() < roots[ids[j]].Root.GetFromSeq() })
+	return ids
+}
+
+func verifyChain(order []string, roots map[string]*VerifiedEnvelope, requireChain bool) (ChainStatus, string) {
+	hardFail, caveat := false, false
+	firstFail := ""
+	fail := func(id, why string) {
+		if !hardFail {
+			firstFail = fmt.Sprintf("root %s: %s", escapeControl(id), why)
+		}
+		hardFail = true
+	}
+	claimedBy := map[string]string{} // predecessor id -> the first root that names it
+	for _, id := range order {
+		cur := roots[id].Root
+		prevID := cur.GetPrevRootId()
+		if prevID == "" {
+			continue // genesis
+		}
+		// A root has at most one successor. Two signed roots naming the same
+		// predecessor are a fork, which only the signing key could have produced,
+		// and it is visible whether or not the predecessor is in the bundle.
+		if first, dup := claimedBy[prevID]; dup {
+			fail(id, fmt.Sprintf("fork: root %s also names %s as its predecessor", escapeControl(first), escapeControl(prevID)))
+		} else {
+			claimedBy[prevID] = id
+		}
+		prev, ok := roots[prevID]
+		if !ok {
+			caveat = true
+			continue
+		}
+		why := ""
+		switch {
+		case !bytes.Equal(cur.GetPrevRootHash(), prev.Root.GetRootHash()) || len(cur.GetPrevRootHash()) == 0:
+			why = "prev_root_hash mismatch: chain link is broken"
+		default:
+			if o := checkRootOrdering(cur, prev.Root); o != "" {
+				why = "chain ordering violated: " + o
+			}
+		}
+		if why != "" {
+			fail(id, why)
+		}
+	}
+	switch {
+	case hardFail:
+		return ChainFailed, "one or more root chain links failed (first: " + firstFail + ")"
+	case requireChain && caveat:
+		return ChainFailed, "Options.RequireChain: a root's predecessor is not embedded in this bundle"
+	case caveat:
+		return ChainCaveat, "a root's predecessor is outside this bundle; its link cannot be checked offline"
+	case len(order) == 0:
+		return ChainOK, "no signed roots in the bundle, so there are no links to check"
+	default:
+		return ChainOK, "chain links verified"
+	}
+}
+
+func anchorCommands(rootID string, refs *notaryv1.AnchorRefs, out map[string]string) {
+	for _, ref := range refs.GetRefs() {
+		if im := ref.GetImmudb(); im != nil {
+			s := fmt.Sprintf("immudb database %s tx_id=%d", shellQuote(im.GetDatabase()), im.GetTxId())
+			s += fmt.Sprintf("  # tx_hash=%s inclusion_proof_len=%d", hex.EncodeToString(im.GetTxHash()), len(im.GetInclusionProof()))
+			out["immudb "+rootID] = s
+		}
+		if s3 := ref.GetS3(); s3 != nil {
+			out["s3 "+rootID] = fmt.Sprintf("aws s3api head-object --bucket %s --key %s --version-id %s",
+				shellQuote(s3.GetBucket()), shellQuote(s3.GetKey()), shellQuote(s3.GetVersionId()))
+		}
+	}
+}
+
+// anchorsOf returns the (at most one of each) immudb and s3 anchors of a root.
+// More than one anchor of a kind for a root is reported as a conflict string.
+func anchorsOf(refs *notaryv1.AnchorRefs) (im *notaryv1.ImmudbAnchor, s3 *notaryv1.S3Anchor, imProblem, s3Problem string) {
+	for _, ref := range refs.GetRefs() {
+		switch a := ref.GetAnchor().(type) {
+		case *notaryv1.AnchorRef_Immudb:
+			if im != nil {
+				imProblem = "more than one immudb anchor for a single root"
+			}
+			im = a.Immudb
+		case *notaryv1.AnchorRef_S3:
+			if s3 != nil {
+				s3Problem = "more than one s3 anchor for a single root"
+			}
+			s3 = a.S3
+		}
+	}
+	return im, s3, imProblem, s3Problem
+}
+
+func countAnchors(statuses []AnchorStatus) AnchorCounts {
+	c := AnchorCounts{Total: len(statuses)}
+	for _, s := range statuses {
+		switch s {
+		case AnchorVerified:
+			c.Verified++
+		case AnchorConsistent:
+			c.Consistent++
+		case AnchorFailed:
+			c.Failed++
+		default:
+			c.Skipped++
+		}
+	}
+	return c
+}
+
+// VerifyBundle verifies a decoded VerificationBundle against the pinned notary
+// keys. trustedNowMs is the verifier's trusted wall clock (epoch-ms), used for
+// the retention floor. It returns an error only for input that cannot be
+// verified at all: a nil Keyring or bundle, a wrong bundle type, or an
+// unsupported schema_major; everything else is reported through the Result.
+//
+// Every signed root is verified as an envelope (rules 1 to 5). A record is
+// proven by recomputing its leaf hash from the verbatim record_pb and folding
+// its Merkle inclusion proof to the signed root_hash. The bundle must not mix
+// hash_alg (rule 6). A record id that occurs at several positions is benign when
+// every occurrence has the same leaf hash, and an anomaly otherwise (rule 7).
+func VerifyBundle(bundle *notaryv1.VerificationBundle, keys *Keyring, trustedNowMs int64, opts Options) (Result, error) {
+	if keys == nil {
+		return Result{}, errors.New("verify: VerifyBundle requires a Keyring of pinned notary public keys (see NewKeyring)")
+	}
+	if bundle == nil {
+		return Result{}, errors.New("verify: nil bundle")
+	}
+	if err := CheckBundleGate(bundle); err != nil {
+		return Result{}, err
+	}
+	// A pin is compared only when its anchor is checked, so each one makes its
+	// anchor mandatory: otherwise a stripped anchor would pass unexamined.
+	if opts.ExpectedImmudbDatabase != "" {
+		if opts.ImmudbPublicKey == nil {
+			return Result{}, errors.New("verify: Options.ExpectedImmudbDatabase requires Options.ImmudbPublicKey (without it the immudb anchor is not checked and the pin would never be compared)")
+		}
+		opts.RequireAnchor.Immudb = true
+	}
+	if opts.ExpectedS3Bucket != "" {
+		opts.RequireAnchor.S3 = true
+	}
+
+	res := Result{
+		Roots:        map[string]*VerifiedEnvelope{},
+		RootFailures: map[string]*EnvelopeError{},
+		AnchorCmds:   map[string]string{},
+	}
+
+	// Signed roots: envelope rules 1 to 5, then the root id and digest lengths.
+	rootAlgs := map[notaryv1.HashAlgorithm]bool{}
+	idMismatch := map[string]*EnvelopeError{} // root id -> why its key is not its recomputed id
+	for id, env := range bundle.GetSignedRoots() {
+		v, err := VerifyEnvelope(keys, env, RootPayloadType)
+		if err != nil {
+			var ee *EnvelopeError
+			if !errors.As(err, &ee) {
+				// VerifyEnvelope reports every failure as an *EnvelopeError; if
+				// that ever changes, a root must still fail, never drop out.
+				ee = &EnvelopeError{Kind: FailMalformed, Detail: err.Error()}
+			}
+			res.RootFailures[id] = ee
+			continue
+		}
+		if why := checkRootID(id, v.Root); why != "" {
+			res.RootIDMismatches = append(res.RootIDMismatches, why)
+			idMismatch[id] = &EnvelopeError{Kind: FailMalformed, Detail: why}
+			continue
+		}
+		if why := checkRootStructure(v.Root); why != "" {
+			res.RootFailures[id] = &EnvelopeError{Kind: FailMalformed, Detail: why}
+			continue
+		}
+		res.Roots[id] = v
+		rootAlgs[v.Root.GetHashAlg()] = true
+	}
+	sort.Strings(res.RootIDMismatches)
+	res.RootSigMissing = len(bundle.GetSignedRoots()) == 0
+	rootsOK := !res.RootSigMissing && len(res.RootFailures) == 0 && len(res.RootIDMismatches) == 0
+
+	// Rule 6: no hash_alg mixing across roots and records.
+	algs := map[notaryv1.HashAlgorithm]bool{}
+	for a := range rootAlgs {
+		algs[a] = true
+	}
+	for _, rec := range bundle.GetRecords() {
+		// An unsupported alg fails that record on its own; it is not "mixing".
+		if auditcore.SupportedHashAlg(rec.GetHashAlg()) {
+			algs[rec.GetHashAlg()] = true
+		}
+	}
+	if len(algs) > 1 {
+		names := make([]string, 0, len(algs))
+		for a := range algs {
+			names = append(names, a.String())
+		}
+		sort.Strings(names)
+		res.HashAlgProblem = fmt.Sprintf("hash_alg mixed within the bundle: %v", names)
+	}
+	res.RootSigOK = rootsOK
+
+	// Records.
+	res.Records = make([]RecordResult, 0, len(bundle.GetRecords()))
+	rejected := make(map[string]*EnvelopeError, len(res.RootFailures)+len(idMismatch))
+	for id, ef := range res.RootFailures {
+		rejected[id] = ef
+	}
+	for id, ef := range idMismatch {
+		rejected[id] = ef
+	}
+	for _, rec := range bundle.GetRecords() {
+		res.Records = append(res.Records, verifyRecord(rec, res.Roots, rejected))
+	}
+	res.Duplicates = classifyDuplicates(res.Records)
+	ids := map[string]bool{}
+	for _, r := range res.Records {
+		if r.RecordID != "" { // a record with no id fails on its own; it is not a distinct id
+			ids[r.RecordID] = true
+		}
+	}
+	res.DistinctRecords = len(ids)
+
+	allVerified := len(res.Records) > 0
+	for _, r := range res.Records {
+		if r.Status != StatusVerified {
+			allVerified = false
+		}
+	}
+
+	// The auditor's expected record.
+	if opts.ExpectedRecordID != "" {
+		found := false
+		for i, r := range res.Records {
+			if r.Status == StatusVerified && EmbeddedRecordID(bundle.GetRecords()[i].GetRecordPb()) == opts.ExpectedRecordID {
+				found = true
+			}
+		}
+		res.ExpectedRecordMissing = !found
+	}
+
+	// requested_ids (unsigned): repeated entries are their own finding.
+	if req := bundle.GetRequestedIds(); len(req) > 0 {
+		res.RequestedPresent = true
+		seen := make(map[string]int, len(req))
+		for _, id := range req {
+			seen[id]++
+		}
+		res.RequestedCount = len(seen)
+		for id, n := range seen {
+			if n > 1 {
+				res.DuplicateRequested = append(res.DuplicateRequested, id)
+			}
+			if !ids[id] {
+				res.MissingRequested = append(res.MissingRequested, id)
+			}
+		}
+		for id := range ids {
+			if seen[id] == 0 {
+				res.Unrequested = append(res.Unrequested, id)
+			}
+		}
+		sort.Strings(res.DuplicateRequested)
+		sort.Strings(res.MissingRequested)
+		sort.Strings(res.Unrequested)
+	}
+
+	// Chain, retention floor and anchors.
+	order := orderedRoots(res.Roots)
+	res.ChainStatus, res.ChainDetail = verifyChain(order, res.Roots, opts.RequireChain)
+	if len(order) == 0 {
+		t := true
+		res.FloorOK = &t
+	} else {
+		floorRoot := res.Roots[order[0]].Root
+		for _, id := range order {
+			if res.Roots[id].Root.GetNotaryTsTo() < floorRoot.GetNotaryTsTo() {
+				floorRoot = res.Roots[id].Root
+			}
+		}
+		res.FloorOK = auditcore.RootFloorOK(floorRoot, trustedNowMs)
+		// The reported floor is the oldest root's alone, but rule 5 applies to
+		// every root: an unspecified mode or unparsable duration on a newer one
+		// is rejected too rather than ignored.
+		for _, id := range order {
+			if auditcore.RootFloorOK(res.Roots[id].Root, trustedNowMs) == nil {
+				res.FloorOK = nil
+				break
+			}
+		}
+	}
+
+	var immudbStatuses, s3Statuses []AnchorStatus
+	var firstImmudb *ImmudbResult
+	var firstS3 *S3Result
+	anchorFail := false
+	rootIDs := make([]string, 0, len(res.Roots))
+	for id := range res.Roots {
+		rootIDs = append(rootIDs, id)
+	}
+	sort.Strings(rootIDs)
+	for _, id := range rootIDs {
+		refs := bundle.GetAnchorRefs()[id]
+		anchorCommands(id, refs, res.AnchorCmds)
+		im, s3, imProblem, s3Problem := anchorsOf(refs)
+		// A repeated anchor fails only its own backend; the other is judged normally.
+		var ir ImmudbResult
+		if imProblem != "" {
+			ir = ImmudbResult{AnchorFailed, imProblem}
+		} else {
+			ir = VerifyImmudbAnchor(im, opts.ImmudbPublicKey, opts.RequireAnchor.Immudb, id, res.Roots[id], opts.ExpectedImmudbDatabase, opts.MaxAnchorDelay)
+		}
+		var sr S3Result
+		if s3Problem != "" {
+			sr = S3Result{AnchorFailed, s3Problem}
+		} else {
+			sr = VerifyS3Anchor(s3, opts.RequireAnchor.S3, res.Roots[id], opts.ExpectedS3Bucket)
+		}
+		if sr.Status != AnchorConsistent {
+			// The command names a location from the unsigned anchor; offer it
+			// only once the anchor's binding to the signed root was checked.
+			delete(res.AnchorCmds, "s3 "+id)
+		}
+		immudbStatuses = append(immudbStatuses, ir.Status)
+		s3Statuses = append(s3Statuses, sr.Status)
+		if ir.Status == AnchorFailed && firstImmudb == nil {
+			c := ir
+			firstImmudb = &c
+		}
+		if sr.Status == AnchorFailed && firstS3 == nil {
+			c := sr
+			firstS3 = &c
+		}
+	}
+	ic, sc := countAnchors(immudbStatuses), countAnchors(s3Statuses)
+	res.ImmudbCounts, res.S3Counts = &ic, &sc
+	switch {
+	case ic.Failed > 0:
+		res.ImmudbResult = &ImmudbResult{Status: AnchorFailed, Detail: firstImmudb.Detail}
+		anchorFail = true
+	case ic.State() == AnchorSetVerified:
+		detail := fmt.Sprintf("immudb anchor verified for all %d root(s)", ic.Total)
+		if opts.ExpectedImmudbDatabase == "" {
+			detail += "; immudb database not pinned (no expected database supplied)"
+		}
+		res.ImmudbResult = &ImmudbResult{Status: AnchorVerified, Detail: detail}
+	}
+	switch {
+	case sc.Failed > 0:
+		res.S3Result = &S3Result{Status: AnchorFailed, Detail: firstS3.Detail}
+		anchorFail = true
+	case sc.State() == AnchorSetConsistent:
+		detail := fmt.Sprintf("s3 anchor consistent with the bundle for all %d root(s) (S3 not contacted)", sc.Total)
+		if opts.ExpectedS3Bucket == "" {
+			detail += "; s3 bucket not pinned (no expected bucket supplied)"
+		}
+		res.S3Result = &S3Result{Status: AnchorConsistent, Detail: detail}
+	}
+
+	// One verdict drives both fields, so SetStatus and ExitCode cannot disagree.
+	// A bundle with no records asserts nothing and is never complete.
+	failed := !allVerified || !res.RootSigOK || res.HashAlgProblem != "" || anchorFail ||
+		len(res.Conflicts()) > 0 || res.ExpectedRecordMissing ||
+		res.ChainStatus == ChainFailed || res.FloorOK == nil ||
+		len(res.DuplicateRequested) > 0 || len(res.MissingRequested) > 0 || len(res.Unrequested) > 0
+	if failed {
+		res.SetStatus, res.ExitCode = SetIncomplete, 1
+	} else {
+		res.SetStatus, res.ExitCode = SetComplete, 0
+	}
+	return res, nil
+}

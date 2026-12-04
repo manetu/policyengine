@@ -1,0 +1,542 @@
+//
+//  Copyright © Manetu Inc. All rights reserved.
+//
+
+package verify
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/manetu/policyengine/internal/audit/evidencetest"
+	notaryv1 "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
+)
+
+func TestVerifyBundleHappyPath(t *testing.T) {
+	for _, alg := range algs {
+		t.Run(alg.String(), func(t *testing.T) {
+			n, _, b := oneBatch(t, alg)
+			res := run(t, n, b, Options{})
+			assert.Equal(t, 0, res.ExitCode, "%+v", res)
+			assert.True(t, res.RootSigOK)
+			assert.Equal(t, SetComplete, res.SetStatus)
+			require.Len(t, res.Records, 3)
+			for _, r := range res.Records {
+				assert.Equal(t, StatusVerified, r.Status, r.Detail)
+				require.NotNil(t, r.MerkleOK)
+				assert.True(t, *r.MerkleOK)
+			}
+			assert.Equal(t, 3, res.DistinctRecords)
+			assert.Empty(t, res.Duplicates)
+			assert.Equal(t, ChainOK, res.ChainStatus)
+		})
+	}
+}
+
+func TestVerifyBundleSurvivesWireRoundTrip(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	dec, err := DecodeBundle(evidencetest.Marshal(b))
+	require.NoError(t, err)
+	res, err := VerifyBundle(dec, ring(t, n), testNow, Options{})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode)
+}
+
+func TestSignedRootRebuiltBytesAreKept(t *testing.T) {
+	// A producer that re-encodes the outer bundle (here: via proto.Clone and
+	// Marshal) must not disturb the signed payload bytes carried inside.
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	again, err := DecodeBundle(evidencetest.Marshal(clone(b)))
+	require.NoError(t, err)
+	assert.Equal(t, 0, run(t, n, again, Options{}).ExitCode)
+}
+
+func TestExpectedRecordID(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	assert.Equal(t, 0, run(t, n, b, Options{ExpectedRecordID: "rec-b"}).ExitCode)
+	res := run(t, n, b, Options{ExpectedRecordID: "rec-zzz"})
+	assert.True(t, res.ExpectedRecordMissing)
+	assert.Equal(t, 1, res.ExitCode)
+}
+
+func TestTamperedRecordBytes(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	b.Records[1].RecordPb[len(b.Records[1].RecordPb)-1] ^= 0x01
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, StatusTampered, res.Records[1].Status)
+	assert.Contains(t, res.Records[1].Detail, "leaf hash mismatch")
+	assert.Equal(t, StatusVerified, res.Records[0].Status)
+}
+
+func TestTamperedRecordWithRecomputedLeafHashFailsInclusion(t *testing.T) {
+	// An attacker who rewrites record_pb AND the bundle's leaf_hash still cannot
+	// reach the signed root.
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	rec := b.Records[0]
+	rec.RecordPb = evidencetest.RecordPB("rec-a", "forged")
+	rec.LeafHash = leafHash(t, rec.HashAlg, rec.RecordPb)
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Records[0].Detail, "merkle inclusion failed")
+}
+
+func TestRelabelledRecordID(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	b.Records[0].RecordId = "somebody-else"
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Records[0].Detail, "record_id mismatch")
+}
+
+func TestMerklePositionTamper(t *testing.T) {
+	// Each case must fail for its own stated reason, so a regression that drops
+	// one check cannot hide behind another.
+	cases := map[string]struct {
+		mut  func(*notaryv1.BundledRecord)
+		want string
+	}{
+		"offset":     {func(r *notaryv1.BundledRecord) { r.Proof.Offset = 12 }, "does not reproduce the signed root hash"},
+		"leaf index": {func(r *notaryv1.BundledRecord) { r.Proof.LeafIndex = 2 }, "want 1 for leaf 2 of 3"},
+		"partition":  {func(r *notaryv1.BundledRecord) { r.Proof.Partition = 3 }, "disagrees with the signed root's partition"},
+		"notary_ts":  {func(r *notaryv1.BundledRecord) { r.Proof.NotaryTs++ }, "disagrees with the signed root's notary_ts_to"},
+		"flip side": {func(r *notaryv1.BundledRecord) {
+			s := r.Proof.AuditPath[0]
+			if s.Side == notaryv1.MerkleProof_Step_LEFT {
+				s.Side = notaryv1.MerkleProof_Step_RIGHT
+			} else {
+				s.Side = notaryv1.MerkleProof_Step_LEFT
+			}
+		}, "on the wrong side"},
+		"path hash": {func(r *notaryv1.BundledRecord) { r.Proof.AuditPath[0].Hash[0] ^= 1 }, "does not reproduce the signed root hash"},
+		"short hash": {func(r *notaryv1.BundledRecord) {
+			r.Proof.AuditPath[0].Hash = r.Proof.AuditPath[0].Hash[:31]
+		}, "31 bytes, want 48"},
+		"truncated path": {func(r *notaryv1.BundledRecord) { r.Proof.AuditPath = r.Proof.AuditPath[:1] }, "has 1 steps, want 2"},
+		"overlong path": {func(r *notaryv1.BundledRecord) {
+			for i := 0; i < 65; i++ {
+				r.Proof.AuditPath = append(r.Proof.AuditPath, r.Proof.AuditPath[0])
+			}
+		}, "limit 64"},
+		"unspecified side": {func(r *notaryv1.BundledRecord) {
+			r.Proof.AuditPath[0].Side = notaryv1.MerkleProof_Step_SIDE_UNSPECIFIED
+		}, "invalid audit-path side"},
+		"no proof":     {func(r *notaryv1.BundledRecord) { r.Proof = nil }, "no merkle proof"},
+		"no record_id": {func(r *notaryv1.BundledRecord) { r.RecordId = "" }, "carries no record_id"},
+		"no record_pb": {func(r *notaryv1.BundledRecord) { r.RecordPb = nil }, "record_pb is missing"},
+		"garbled pb":   {func(r *notaryv1.BundledRecord) { r.RecordPb = []byte{0xff, 0xff} }, "leaf hash mismatch"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+			tc.mut(b.Records[1])
+			res := run(t, n, b, Options{})
+			assert.Equal(t, 1, res.ExitCode)
+			assert.Equal(t, StatusTampered, res.Records[1].Status)
+			assert.Contains(t, res.Records[1].Detail, tc.want)
+		})
+	}
+}
+
+func TestRecordForAnotherRootIsRejected(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	b.Records[0].RootId = "no-such-root"
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.Records[0].Detail, "not among the bundle's signed roots")
+}
+
+func TestRootEnvelopeRules(t *testing.T) {
+	n, batch, _ := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	other := evidencetest.NewNotary(9, notaryv1.HashAlgorithm_SHA_384)
+
+	mkRoot := func(mut func(*notaryv1.SignedRoot)) []byte {
+		r := proto.Clone(batch.Root).(*notaryv1.SignedRoot)
+		mut(r)
+		return n.Envelope(RootPayloadType, mustPayload(t, r)) // no defaulting: signs exactly what mut left
+	}
+	cases := []struct {
+		name string
+		env  []byte
+		want FailureKind
+	}{
+		{"unspecified signature alg", n.EnvelopeWith(RootPayloadType, mustPayload(t, batch.Root), notaryv1.SignatureAlgorithm_SIGNATURE_ALGORITHM_UNSPECIFIED, n.KeyID), FailUnspecifiedEnum},
+		{"unknown signature alg", n.EnvelopeWith(RootPayloadType, mustPayload(t, batch.Root), notaryv1.SignatureAlgorithm(99), n.KeyID), FailUnspecifiedEnum},
+		{"relabelled envelope key_id", n.EnvelopeWith(RootPayloadType, mustPayload(t, batch.Root), notaryv1.SignatureAlgorithm_ML_DSA_87, "0123456789abcdef"), FailUnpinnedKeyID},
+		{"unpinned signer", other.SignRoot(proto.Clone(batch.Root).(*notaryv1.SignedRoot)), FailUnpinnedKeyID},
+		{"payload key_id differs", mkRoot(func(r *notaryv1.SignedRoot) { r.KeyId = "ffffffffffffffff" }), FailKeyIDMismatch},
+		{"unknown format_version", mkRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 2 }), FailUnknownFormatVersion},
+		{"format_version zero", mkRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 0 }), FailUnknownFormatVersion},
+		{"unspecified hash_alg", mkRoot(func(r *notaryv1.SignedRoot) { r.HashAlg = notaryv1.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED }), FailUnsupportedHashAlg},
+		{"unknown hash_alg", mkRoot(func(r *notaryv1.SignedRoot) { r.HashAlg = 42 }), FailUnsupportedHashAlg},
+		{"a head presented as a root", n.SignHead(&notaryv1.SignedHead{RootId: "x"}), FailUnknownPayloadType},
+		{"garbage", []byte{0xff, 0xff, 0xff}, FailMalformed},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := VerifyEnvelope(ring(t, n), c.env, RootPayloadType)
+			var ee *EnvelopeError
+			require.ErrorAs(t, err, &ee)
+			assert.Equal(t, c.want, ee.Kind, ee.Detail)
+
+			// and through a bundle: the root is rejected, so is every record under it
+			b := evidencetest.NewBundle(batch)
+			b.SignedRoots[batch.RootID] = c.env
+			res := run(t, n, b, Options{})
+			assert.Equal(t, 1, res.ExitCode)
+			assert.False(t, res.RootSigOK)
+		})
+	}
+}
+
+func mustPayload(t *testing.T, m proto.Message) []byte {
+	t.Helper()
+	b, err := proto.Marshal(m)
+	require.NoError(t, err)
+	return b
+}
+
+func TestSignatureCountMustBeOne(t *testing.T) {
+	n, batch, _ := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	var env notaryv1.SignedEnvelope
+	require.NoError(t, proto.Unmarshal(batch.Envelope, &env))
+	for name, sigs := range map[string][]*notaryv1.Signature{
+		"none": nil,
+		"two":  {env.Signatures[0], env.Signatures[0]},
+	} {
+		env.Signatures = sigs
+		_, err := VerifyEnvelope(ring(t, n), mustPayload(t, &env))
+		var ee *EnvelopeError
+		require.ErrorAs(t, err, &ee, name)
+		assert.Equal(t, FailSignatureCount, ee.Kind, name)
+	}
+}
+
+func TestAlgMismatchRule3(t *testing.T) {
+	// Only ML-DSA-87 keys exist, so exercise the rule by pinning a key whose
+	// type disagrees with what the signature claims.
+	n, batch, _ := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	kr := ring(t, n)
+	entry := kr.keysByID[n.KeyID]
+	entry.alg = notaryv1.SignatureAlgorithm(77) // a (pretend) other key type
+	kr.keysByID[n.KeyID] = entry
+	_, err := VerifyEnvelope(kr, batch.Envelope)
+	var ee *EnvelopeError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, FailAlgMismatch, ee.Kind)
+}
+
+func TestTamperedSignedPayloadByte(t *testing.T) {
+	// A byte flipped inside the embedded payload, with the outer envelope
+	// re-encoded around it, must fail the signature.
+	n, batch, _ := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	var env notaryv1.SignedEnvelope
+	require.NoError(t, proto.Unmarshal(batch.Envelope, &env))
+	env.Payload[len(env.Payload)-1] ^= 1
+	_, err := VerifyEnvelope(ring(t, n), mustPayload(t, &env))
+	var ee *EnvelopeError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, FailBadSignature, ee.Kind)
+}
+
+func TestPayloadTypeIsBoundBySignature(t *testing.T) {
+	// A root payload re-labelled as a head fails: payload_type is in the PAE.
+	n, batch, _ := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	var env notaryv1.SignedEnvelope
+	require.NoError(t, proto.Unmarshal(batch.Envelope, &env))
+	env.PayloadType = HeadPayloadType
+	_, err := VerifyEnvelope(ring(t, n), mustPayload(t, &env))
+	var ee *EnvelopeError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, FailBadSignature, ee.Kind)
+}
+
+func TestPAELayout(t *testing.T) {
+	got := PAE("ab", []byte{1, 2, 3})
+	want := []byte("MANETU-NOTARY-v1")
+	want = append(want, 0, 0, 0, 0, 0, 0, 0, 2, 'a', 'b', 0, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3)
+	assert.Equal(t, want, got)
+	assert.Equal(t, evidencetest.PAE("ab", []byte{1, 2, 3}), got)
+}
+
+func TestRootIDMismatch(t *testing.T) {
+	n, batch, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	// File a genuine, validly signed root under the wrong id.
+	b.SignedRoots["bogus"] = batch.Envelope
+	delete(b.SignedRoots, batch.RootID)
+	for _, r := range b.Records {
+		r.RootId = "bogus"
+	}
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.NotEmpty(t, res.RootIDMismatches)
+}
+
+func TestHashAlgMixingRejected(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	n256 := *n
+	n256.Alg = notaryv1.HashAlgorithm_SHA_256
+	a := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_000_000}, evidencetest.Leaf{RecordPB: evidencetest.RecordPB("a1", "x"), Offset: 0})
+	b := n256.BuildBatch(evidencetest.BatchOpts{Partition: 1, NotaryTs: 1_900_000_000_000}, evidencetest.Leaf{RecordPB: evidencetest.RecordPB("b1", "x"), Offset: 0})
+	// each alone verifies
+	assert.Equal(t, 0, run(t, n, evidencetest.NewBundle(a), Options{}).ExitCode)
+	assert.Equal(t, 0, run(t, n, evidencetest.NewBundle(b), Options{}).ExitCode)
+	res := run(t, n, evidencetest.NewBundle(a, b), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.HashAlgProblem, "mixed")
+	assert.True(t, res.RootSigOK, "mixing is reported on its own; every signature still verified")
+	assert.Equal(t, SetIncomplete, res.SetStatus)
+}
+
+// A partition that has sealed nothing signs a heartbeat over the offset -1 (as
+// 2^64-1). The first batch that follows it starts at a small offset, which must
+// not be read as going backwards.
+func TestRootOrderingAfterNeverSealedHeartbeat(t *testing.T) {
+	genesis := &notaryv1.SignedRoot{Partition: 3, NotaryTsTo: 10, FromSeq: ^uint64(0), ToSeq: ^uint64(0)}
+	batch := func(from, to uint64) *notaryv1.SignedRoot {
+		return &notaryv1.SignedRoot{Partition: 3, NotaryTsTo: 20, FromSeq: from, ToSeq: to, TreeSize: to - from + 1}
+	}
+	assert.Empty(t, checkRootOrdering(batch(0, 4), genesis))
+	assert.Empty(t, checkRootOrdering(batch(7, 9), genesis))
+
+	// The exemption is only for the genesis heartbeat, not for any root ending there.
+	sealedAtMax := &notaryv1.SignedRoot{Partition: 3, NotaryTsTo: 10, FromSeq: 0, ToSeq: ^uint64(0), TreeSize: 5}
+	assert.NotEmpty(t, checkRootOrdering(batch(0, 4), sealedAtMax))
+	// An ordinary predecessor still enforces the offset rule.
+	ordinary := &notaryv1.SignedRoot{Partition: 3, NotaryTsTo: 10, FromSeq: 0, ToSeq: 4, TreeSize: 5}
+	assert.NotEmpty(t, checkRootOrdering(batch(4, 6), ordinary))
+	assert.Empty(t, checkRootOrdering(batch(5, 6), ordinary))
+
+	// A heartbeat must re-assert its predecessor's to_seq exactly.
+	hb := func(from, to uint64) *notaryv1.SignedRoot {
+		return &notaryv1.SignedRoot{Partition: 3, NotaryTsTo: 20, FromSeq: from, ToSeq: to}
+	}
+	assert.Empty(t, checkRootOrdering(hb(4, 4), ordinary))
+	assert.NotEmpty(t, checkRootOrdering(hb(9, 9), ordinary))
+	assert.NotEmpty(t, checkRootOrdering(hb(4, 9), ordinary))
+	assert.Empty(t, checkRootOrdering(hb(^uint64(0), ^uint64(0)), genesis))
+}
+
+func TestRecordHashAlgMustMatchItsRoot(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	b.Records[0].HashAlg = notaryv1.HashAlgorithm_SHA_256
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.NotEmpty(t, res.HashAlgProblem)
+	b.Records[0].HashAlg = notaryv1.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED
+	res = run(t, n, b, Options{})
+	assert.Equal(t, StatusTampered, res.Records[0].Status)
+	assert.Contains(t, res.Records[0].Detail, "unspecified")
+}
+
+func TestBundleGate(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	for name, mut := range map[string]func(*notaryv1.VerificationBundle){
+		"wrong type":    func(x *notaryv1.VerificationBundle) { x.Type = "something-else" },
+		"unknown major": func(x *notaryv1.VerificationBundle) { x.SchemaMajor = 2 },
+		"zero major":    func(x *notaryv1.VerificationBundle) { x.SchemaMajor = 0 },
+	} {
+		c := clone(b)
+		mut(c)
+		_, err := VerifyBundle(c, ring(t, n), testNow, Options{})
+		assert.Error(t, err, name)
+		_, err = DecodeBundle(evidencetest.Marshal(c))
+		assert.Error(t, err, name)
+	}
+	c := clone(b)
+	c.SchemaMinor = 9
+	assert.Equal(t, 0, run(t, n, c, Options{}).ExitCode, "a greater minor is accepted")
+	_, err := DecodeBundle(nil)
+	assert.Error(t, err)
+	_, err = DecodeBundle([]byte("not a protobuf bundle at all"))
+	assert.Error(t, err)
+}
+
+func TestEmptyBundleAssertsNothing(t *testing.T) {
+	n, _, _ := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	res := run(t, n, evidencetest.NewBundle(), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.True(t, res.RootSigMissing)
+}
+
+func TestChain(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	first := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_000_000},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c1", "x"), Offset: 0})
+	second := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_001_000, PrevRootID: first.RootID, PrevRootHash: first.Root.RootHash},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c2", "x"), Offset: 1})
+
+	res := run(t, n, evidencetest.NewBundle(first, second), Options{})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, ChainOK, res.ChainStatus)
+
+	// predecessor absent: caveat, a failure under RequireChain
+	res = run(t, n, evidencetest.NewBundle(second), Options{})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, ChainCaveat, res.ChainStatus)
+	res = run(t, n, evidencetest.NewBundle(second), Options{RequireChain: true})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+
+	// broken link
+	bad := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_001_000, PrevRootID: first.RootID, PrevRootHash: make([]byte, 48)},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c2", "x"), Offset: 1})
+	res = run(t, n, evidencetest.NewBundle(first, bad), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+
+	// ordering violation: successor not strictly later
+	late := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_000_000, PrevRootID: first.RootID, PrevRootHash: first.Root.RootHash},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c2", "x"), Offset: 1})
+	res = run(t, n, evidencetest.NewBundle(first, late), Options{})
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+}
+
+func TestRetentionFloor(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	mk := func(rp *notaryv1.RetentionPolicy) Result {
+		b := n.BuildBatch(evidencetest.BatchOpts{NotaryTs: 1_900_000_000_000, Retention: rp},
+			evidencetest.Leaf{RecordPB: evidencetest.RecordPB("r", "x"), Offset: 0})
+		return run(t, n, evidencetest.NewBundle(b), Options{})
+	}
+	require.NotNil(t, mk(nil).FloorOK)
+	assert.True(t, *mk(nil).FloorOK)
+	assert.True(t, *mk(&notaryv1.RetentionPolicy{Mode: notaryv1.RetentionPolicy_RETAIN_ALL}).FloorOK)
+	// relative P1D at now=2e12 ms puts the floor far after the 1.9e12 seal: authorized-absent
+	rel := mk(&notaryv1.RetentionPolicy{Mode: notaryv1.RetentionPolicy_RELATIVE, Duration: "P1D"})
+	require.NotNil(t, rel.FloorOK)
+	assert.False(t, *rel.FloorOK)
+	assert.Equal(t, 0, rel.ExitCode, "a passed floor is informational: the verified record stays verified")
+	// an unspecified mode, or an unparseable duration, fails closed
+	bad := mk(&notaryv1.RetentionPolicy{Mode: notaryv1.RetentionPolicy_MODE_UNSPECIFIED})
+	assert.Nil(t, bad.FloorOK)
+	assert.Equal(t, 1, bad.ExitCode)
+	assert.Nil(t, mk(&notaryv1.RetentionPolicy{Mode: notaryv1.RetentionPolicy_RELATIVE, Duration: "garbage"}).FloorOK)
+}
+
+// Two roots naming the same predecessor are a fork, which fails the chain even
+// when the predecessor itself is not in the bundle.
+func TestChainFork(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	first := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_000_000},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c1", "x"), Offset: 0})
+	succ := func(id string, ts int64, off int64) *evidencetest.Batch {
+		return n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: ts, PrevRootID: first.RootID, PrevRootHash: first.Root.RootHash},
+			evidencetest.Leaf{RecordPB: evidencetest.RecordPB(id, "x"), Offset: off})
+	}
+	a := succ("c2", 1_900_000_001_000, 1)
+	b := succ("c3", 1_900_000_002_000, 2)
+
+	res := run(t, n, evidencetest.NewBundle(first, a, b), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+	assert.Contains(t, res.ChainDetail, "fork")
+
+	// the predecessor is not embedded: still a fork, not merely a caveat
+	res = run(t, n, evidencetest.NewBundle(a, b), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+	assert.Contains(t, res.ChainDetail, "fork")
+
+	// a single successor is fine
+	assert.Equal(t, 0, run(t, n, evidencetest.NewBundle(first, a), Options{}).ExitCode)
+}
+
+// Rule 5 applies to every root in a set bundle, not only the oldest one the
+// retention floor is computed from.
+func TestRetentionPolicyOfANewerRootIsValidated(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	first := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_000_000},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c1", "x"), Offset: 0})
+	mk := func(rp *notaryv1.RetentionPolicy) Result {
+		second := n.BuildBatch(evidencetest.BatchOpts{
+			Partition: 0, NotaryTs: 1_900_000_001_000, PrevRootID: first.RootID, PrevRootHash: first.Root.RootHash, Retention: rp,
+		}, evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c2", "x"), Offset: 1})
+		return run(t, n, evidencetest.NewBundle(first, second), Options{})
+	}
+
+	ok := mk(&notaryv1.RetentionPolicy{Mode: notaryv1.RetentionPolicy_RETAIN_ALL})
+	assert.Equal(t, 0, ok.ExitCode)
+	require.NotNil(t, ok.FloorOK)
+
+	for name, rp := range map[string]*notaryv1.RetentionPolicy{
+		"unspecified mode":    {Mode: notaryv1.RetentionPolicy_MODE_UNSPECIFIED},
+		"unparsable duration": {Mode: notaryv1.RetentionPolicy_RELATIVE, Duration: "garbage"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := mk(rp)
+			assert.Equal(t, 1, res.ExitCode)
+			assert.Nil(t, res.FloorOK)
+		})
+	}
+}
+
+// The root_id the notary signed into a root must be the id the bundle holds it
+// under, not only equal to the id recomputed from its covered range.
+func TestSignedRootIDMustMatchItsKey(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	b := n.BuildBatch(evidencetest.BatchOpts{
+		NotaryTs: 1_900_000_000_000,
+		Mutate:   func(r *notaryv1.SignedRoot) { r.RootId = "some-other-id" },
+	}, evidencetest.Leaf{RecordPB: evidencetest.RecordPB("r", "x"), Offset: 0})
+	b.RootID = evidencetest.RootID(notaryv1.HashAlgorithm_SHA_384, 0, 0, 0, 1) // the id the range recomputes to
+
+	res := run(t, n, evidencetest.NewBundle(b), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	require.Len(t, res.RootIDMismatches, 1)
+	assert.Contains(t, res.RootIDMismatches[0], "signed root_id")
+}
+
+func TestRequestedIDs(t *testing.T) {
+	n, _, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	b.RequestedIds = []string{"rec-a", "rec-b", "rec-c"}
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.True(t, res.RequestedPresent)
+	assert.Equal(t, 3, res.RequestedCount)
+
+	b.RequestedIds = []string{"rec-a", "rec-b", "rec-zzz"}
+	res = run(t, n, b, Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, []string{"rec-zzz"}, res.MissingRequested)
+	assert.Equal(t, []string{"rec-c"}, res.Unrequested)
+}
+
+func TestDigestLengthsFollowTheAlgorithm(t *testing.T) {
+	n384, err := DigestLen(notaryv1.HashAlgorithm_SHA_384)
+	require.NoError(t, err)
+	n256, err := DigestLen(notaryv1.HashAlgorithm_SHA_256)
+	require.NoError(t, err)
+	assert.Equal(t, 48, n384)
+	assert.Equal(t, 32, n256)
+	_, err = DigestLen(notaryv1.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED)
+	assert.Error(t, err)
+	_, err = Digest(notaryv1.HashAlgorithm(9), nil)
+	assert.Error(t, err)
+	// a root_hash of the wrong length for its alg is rejected
+	n, _, _ := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	b := n.BuildBatch(evidencetest.BatchOpts{NotaryTs: 1_900_000_000_000, Mutate: func(r *notaryv1.SignedRoot) { r.RootHash = r.RootHash[:32] }},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("r", "x"), Offset: 0})
+	res := run(t, n, evidencetest.NewBundle(b), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.NotEmpty(t, res.RootFailures)
+}
+
+func TestKeyring(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	id, err := KeyID(n.Pub)
+	require.NoError(t, err)
+	assert.Equal(t, n.KeyID, id)
+	assert.Len(t, id, 16)
+	_, err = NewKeyring()
+	assert.Error(t, err)
+	_, err = NewKeyring("not a key")
+	assert.Error(t, err)
+	var nilRing *Keyring
+	assert.Empty(t, nilRing.IDs())
+	_, err = VerifyBundle(&notaryv1.VerificationBundle{}, nil, 0, Options{})
+	assert.Error(t, err)
+}
