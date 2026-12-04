@@ -21,3 +21,7 @@ pytest-report.xml
 allure-results/
 allure-report/
 allure-history/
+
+# Personal/local tooling config
+.mcp.json
+.golangci.local.yml
