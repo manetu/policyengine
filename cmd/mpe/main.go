@@ -10,11 +10,14 @@ import (
 	"log"
 	"os"
 
+	"github.com/manetu/policyengine/cmd/mpe/subcommands/audit/bundle"
+	"github.com/manetu/policyengine/cmd/mpe/subcommands/audit/completeness"
 	"github.com/manetu/policyengine/cmd/mpe/subcommands/build"
 	"github.com/manetu/policyengine/cmd/mpe/subcommands/lint"
 	"github.com/manetu/policyengine/cmd/mpe/subcommands/serve"
 	"github.com/manetu/policyengine/cmd/mpe/subcommands/test"
 	"github.com/manetu/policyengine/cmd/mpe/version"
+	"github.com/manetu/policyengine/internal/cli/verifyio"
 	"github.com/manetu/policyengine/internal/logging"
 	"github.com/urfave/cli/v3"
 )
@@ -23,8 +26,11 @@ var logger = logging.GetLogger("mpe")
 
 func main() {
 	cmd := &cli.Command{
-		Name:  "mpe",
-		Usage: "A CLI application for working with the Manetu PolicyEngine",
+		Name: "mpe",
+		// A bad root-level flag exits 3 (usage), never 1: `audit bundle verify` reserves
+		// 1 for tampering.
+		OnUsageError: verifyio.OnUsageError,
+		Usage:        "A CLI application for working with the Manetu PolicyEngine",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    "trace",
@@ -236,6 +242,60 @@ func main() {
 					},
 				},
 				Action: build.Execute,
+			},
+			{
+				Name:         "audit",
+				OnUsageError: verifyio.OnUsageError,
+				Usage:        "Verifies and inspects Manetu audit tamper-evidence: bundles (offline) or completeness (online, anchor-authoritative)",
+				// Without a subcommand there is nothing to verify: never exit 0,
+				// which a script would read as "verified".
+				Action: func(_ context.Context, cmd *cli.Command) error {
+					_ = cli.ShowSubcommandHelp(cmd)
+					fmt.Fprintln(os.Stderr, "Error: a subcommand is required: bundle or completeness")
+					os.Exit(verifyio.ExitUsage)
+					return nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name:         "bundle",
+						OnUsageError: verifyio.OnUsageError,
+						Usage:        "Verifies or inspects a Manetu audit verification bundle (.mpeb)",
+						Action: func(_ context.Context, cmd *cli.Command) error {
+							_ = cli.ShowSubcommandHelp(cmd)
+							fmt.Fprintln(os.Stderr, "Error: a subcommand is required: verify or inspect")
+							os.Exit(verifyio.ExitUsage)
+							return nil
+						},
+						Commands: []*cli.Command{
+							{
+								Name:         "verify",
+								Usage:        "Offline-verifies a single or set verification bundle against out-of-band trust roots",
+								ArgsUsage:    "[<bundle.mpeb> | -]",
+								Description:  bundle.Usage(),
+								Flags:        bundle.Flags,
+								OnUsageError: verifyio.OnUsageError,
+								Action:       bundle.Execute,
+							},
+							{
+								Name:         "inspect",
+								Usage:        "Decodes a bundle, its AccessRecords and root/head payloads for reading (non-authoritative; verifies nothing)",
+								ArgsUsage:    "[<bundle.mpeb> | -]",
+								Description:  bundle.InspectUsage(),
+								Flags:        bundle.InspectFlags,
+								OnUsageError: verifyio.OnUsageError,
+								Action:       bundle.ExecuteInspect,
+							},
+						},
+					},
+					{
+						Name:         "completeness",
+						Usage:        "Runs the online, anchor-authoritative completeness scan across a notary_ts window",
+						Description:  completeness.Usage(),
+						Flags:        completeness.Flags,
+						OnUsageError: verifyio.OnUsageError,
+						Action:       completeness.Execute,
+					},
+				},
 			},
 			{
 				Name:  "version",
