@@ -5,7 +5,8 @@ item below affects the output vector and MUST match exactly in both places:
 
 1. Prefixes: "search_document: " for documents, "search_query: " for queries,
    each with a trailing space.
-2. Truncation to MAX_INPUT_CHARS Unicode code points, applied AFTER the prefix
+2. Truncation to MAX_INPUT_CHARS (5000, equal to the generator's
+   EMBED_MAX_INPUT_CHARS in build.py) Unicode code points, applied AFTER the prefix
    is prepended. Code points, not UTF-16 code units: a Clojure implementation
    must use codePointCount / offsetByCodePoints rather than subs, or non-BMP
    characters (emoji, some CJK) cut at a different place and can split a
@@ -36,7 +37,7 @@ QUERY_PREFIX = "search_query: "
 
 # Budget per input in Unicode code points (Python str length), applied AFTER
 # the prefix is prepended. Not UTF-16 code units; see the module docstring.
-MAX_INPUT_CHARS = 8192
+MAX_INPUT_CHARS = 5000
 
 # The model's position limit. Chunks are well inside this (max observed
 # ~1180 tokens), so truncation here is a backstop, not routine.
