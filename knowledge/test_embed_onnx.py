@@ -81,3 +81,9 @@ def test_prepare_truncates_by_code_points_not_utf16_units():
     # In UTF-16 terms the result is longer than the budget, proving the cut
     # is by code point.
     assert len(out.encode("utf-16-le")) // 2 > MAX_INPUT_CHARS
+
+
+def test_max_input_chars_matches_build():
+    import build
+    import embed_onnx
+    assert embed_onnx.MAX_INPUT_CHARS == build.EMBED_MAX_INPUT_CHARS

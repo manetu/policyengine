@@ -53,4 +53,4 @@ def main(variant: str, top_k: int = 3) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "model_fp16.onnx"))
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else json.loads((Path(__file__).parent / "model_pin.json").read_text())["variant"]))

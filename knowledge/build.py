@@ -3,7 +3,7 @@ knowledge/build.py — Pipeline to build the MPE knowledge artifact.
 
 Stages (called in order by main()):
   1. chunk   — walk docs/docs/ and split into chunks  -> knowledge/target/chunks.jsonl
-  2. embed   — encode chunks via Ollama               -> knowledge/target/vectors.bin
+  2. embed   — encode chunks in-process (ONNX)        -> knowledge/target/vectors.bin
   3. lexical — build BM25 index                       -> knowledge/target/lexical-index.bin
 """
 
@@ -25,7 +25,6 @@ from typing import Any
 
 import frontmatter  # python-frontmatter
 import numpy as np
-import requests
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -39,18 +38,15 @@ LEXICAL_FILE = TARGET_DIR / "lexical-index.bin"
 
 TOKEN_BUDGET = 500  # ~words before splitting within an H2 section
 
-OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-EMBED_MODEL = os.environ.get("MPE_OLLAMA_MODEL", "nomic-embed-text:v1.5")
 EMBED_DIMS = 768
-EMBED_BATCH_SIZE = 4
+EMBED_BATCH_SIZE = 8
 EMBED_DOC_PREFIX = "search_document: "
 EMBED_QUERY_PREFIX = "search_query: "
-# Character limit per input (prefix + text).
-# nomic-embed-text's GGUF architecture is capped at 2048 positions; num_ctx:8192 applies
-# RoPE scaling that extends this slightly (~2100-2200 effective tokens) but not to 8192.
-# Empirically: 5187 chars passes, 6346 fails (density ~2.4 chars/token for dense MDX/YAML).
-# 5000 chars keeps us safely below the observed limit for all doc content types.
+# Character limit per input (prefix + text). Must equal embed_onnx.MAX_INPUT_CHARS;
+# test_embed_onnx.py asserts the two are equal.
 EMBED_MAX_INPUT_CHARS = 5000
+GOLDENS_FILE = TARGET_DIR / "goldens.json"
+PIN_FILE = Path(__file__).parent / "model_pin.json"
 
 BM25_K1 = 1.2
 BM25_B = 0.75
@@ -220,78 +216,64 @@ def chunk_documents(docs_root: Path, token_budget: int = TOKEN_BUDGET) -> list[d
 # ---------------------------------------------------------------------------
 
 
-def embed_chunks(chunks: list[dict[str, Any]], batch_size: int = EMBED_BATCH_SIZE) -> np.ndarray:
-    """
-    Encode each chunk's text via Ollama and return a (len(chunks), EMBED_DIMS)
-    float32 array in chunks.jsonl order.
+# Fixed reference strings. The service re-embeds these at boot and compares
+# against the stored vectors, which verifies the whole chain: model file,
+# tokenizer, prefixes, pooling and normalization.
+GOLDEN_TEXTS = [
+    "What is a PolicyDomain?",
+    "roles bind policies to principals",
+    "mapper selectors extract claims from a JWT",
+    "resource groups carry a default policy",
+    "scopes constrain what an operation may touch",
+    "Rego policies are evaluated by OPA",
+    "the PDP returns an allow or deny decision",
+    "libraries are shared across domains by MRN",
+]
 
-    Batches are submitted sequentially (no concurrency) to preserve row order.
-    Transient/5xx errors are retried up to 3 times; 4xx errors fail immediately.
-    """
-    # nomic-embed-text requires a task prefix on document texts at index time;
-    # the matching query prefix is stored in the manifest for consumers.
-    texts = []
-    for chunk in chunks:
-        t = EMBED_DOC_PREFIX + chunk["text"]
-        if len(t) > EMBED_MAX_INPUT_CHARS:
-            print(
-                f"  Warning: truncating chunk from {len(t)} to {EMBED_MAX_INPUT_CHARS} chars"
-                f" ({chunk['path']} {chunk['heading_path']})",
-                file=sys.stderr,
-            )
-            t = t[:EMBED_MAX_INPUT_CHARS]
-        texts.append(t)
-    n = len(texts)
-    out = np.empty((n, EMBED_DIMS), dtype=np.float32)
-    url = f"{OLLAMA_HOST}/api/embed"
 
-    print(f"Embedding {n} chunks via {OLLAMA_HOST} (model={EMBED_MODEL}, batch_size={batch_size}) ...")
+def _load_pin() -> dict[str, Any]:
+    return json.loads(PIN_FILE.read_text())
+
+
+def _make_embedder():
+    from embed_onnx import Embedder
+    from fetch_model import fetch_model
+
+    pin = _load_pin()
+    onnx_path, tok_path = fetch_model(pin["variant"])
+    return Embedder(onnx_path, tok_path), pin
+
+
+def build_goldens(embedder, pin: dict[str, Any]) -> dict[str, Any]:
+    """Golden vectors plus the identity of the model that produced them.
+
+    The same model produced vectors.bin in the same embed stage, so run_assemble
+    uses embed_model / embed_model_sha256 here to prove the bundled model matches.
+    """
+    vecs = embedder.embed_documents(GOLDEN_TEXTS)
+    return {
+        "embed_model": pin["variant"],
+        "embed_model_sha256": pin["files"][pin["variant"]]["sha256"],
+        "texts": GOLDEN_TEXTS,
+        "vectors": [[float(x) for x in row] for row in vecs],
+    }
+
+
+def embed_chunks(chunks: list[dict[str, Any]], batch_size: int = EMBED_BATCH_SIZE,
+                 embedder=None) -> np.ndarray:
+    """Encode each chunk in chunks.jsonl order using the pinned ONNX model.
+
+    The doc prefix and truncation are applied inside the embedder; do not repeat them here.
+    """
+    if embedder is None:
+        embedder, pin = _make_embedder()
+    texts = [c["text"] for c in chunks]
+    print(f"Embedding {len(texts)} chunks with {_load_pin()['variant']} ...")
     t0 = time.monotonic()
-
-    with requests.Session() as session:
-        for i in range(0, n, batch_size):
-            batch = texts[i : i + batch_size]
-            last_err: Exception | None = None
-            for attempt in range(3):
-                try:
-                    resp = session.post(
-                        url,
-                        json={
-                            "model": EMBED_MODEL,
-                            "input": batch,
-                            # Use the full 8192-token capacity of nomic-embed-text.
-                            "options": {"num_ctx": 8192},
-                        },
-                        timeout=300,
-                    )
-                    if resp.status_code >= 400:
-                        raise requests.HTTPError(
-                            f"ollama {resp.status_code} at chunk offset {i}: {resp.text[:400]}"
-                        )
-                    embs = resp.json().get("embeddings")
-                    if not isinstance(embs, list) or len(embs) != len(batch):
-                        raise RuntimeError(
-                            f"expected {len(batch)} embeddings, got "
-                            f"{len(embs) if isinstance(embs, list) else type(embs).__name__!r}"
-                        )
-                    arr = np.asarray(embs, dtype=np.float32)
-                    if arr.shape != (len(batch), EMBED_DIMS):
-                        raise AssertionError(f"shape mismatch at offset {i}: {arr.shape}")
-                    out[i : i + len(batch)] = arr
-                    last_err = None
-                    break
-                except (requests.RequestException, RuntimeError, AssertionError) as e:
-                    last_err = e
-                    if attempt < 2:
-                        time.sleep(1.5**attempt)
-            if last_err is not None:
-                raise RuntimeError(f"ollama embed failed after retries: {last_err}") from last_err
-            if ((i // batch_size) + 1) % 5 == 0 or i + len(batch) >= n:
-                print(f"  {i + len(batch)}/{n}")
-
-    elapsed = time.monotonic() - t0
-    throughput = n / elapsed if elapsed > 0 else float("inf")
-    print(f"Embedded {n} chunks in {elapsed:.1f}s ({throughput:.1f} chunks/sec)")
+    out = np.vstack([embedder.embed_documents(texts[i:i + batch_size])
+                     for i in range(0, len(texts), batch_size)])
+    assert out.shape == (len(texts), EMBED_DIMS), out.shape
+    print(f"Embedded {len(texts)} chunks in {time.monotonic() - t0:.1f}s")
     return out
 
 
@@ -319,7 +301,10 @@ def run_embed(batch_size: int = EMBED_BATCH_SIZE) -> np.ndarray:
     with CHUNKS_FILE.open("r", encoding="utf-8") as fh:
         chunks = [json.loads(line) for line in fh if line.strip()]
 
-    vectors = embed_chunks(chunks, batch_size=batch_size)
+    embedder, pin = _make_embedder()
+    vectors = embed_chunks(chunks, batch_size=batch_size, embedder=embedder)
+    GOLDENS_FILE.write_text(json.dumps(build_goldens(embedder, pin)))
+    print(f"Wrote goldens -> {GOLDENS_FILE}")
 
     expected_bytes = len(chunks) * EMBED_DIMS * 4
     raw = vectors.astype("<f4").tobytes()  # little-endian float32
@@ -507,26 +492,11 @@ def _test_lexical_round_trip(data: bytes) -> None:
     print(f"Round-trip test passed: {len(idf_dict)} terms, k1={k1}, b={b}")
 
 
-def _get_model_digest() -> str:
-    """Return the digest reported by Ollama for EMBED_MODEL, or 'unknown' on failure."""
-    try:
-        resp = requests.get(f"{OLLAMA_HOST}/api/tags", timeout=30)
-        resp.raise_for_status()
-        for model in resp.json().get("models", []):
-            if model.get("name") == EMBED_MODEL:
-                digest = model.get("digest", "")
-                return f"sha256:{digest}" if digest else "unknown"
-        return "unknown"
-    except Exception as exc:
-        print(f"Warning: could not retrieve model digest: {exc}", file=sys.stderr)
-        return "unknown"
-
-
 def run_assemble() -> Path:
     TARGET_DIR.mkdir(parents=True, exist_ok=True)
 
     # Validate prerequisites
-    for f in (CHUNKS_FILE, VECTORS_FILE, LEXICAL_FILE):
+    for f in (CHUNKS_FILE, VECTORS_FILE, LEXICAL_FILE, GOLDENS_FILE):
         if not f.exists():
             print(f"ERROR: {f} not found — run earlier stages first", file=sys.stderr)
             sys.exit(1)
@@ -578,13 +548,33 @@ def run_assemble() -> Path:
     except Exception:
         doc_commit_sha = "unknown"
 
+    from fetch_model import fetch_model
+
+    pin = _load_pin()
+    produced = json.loads(GOLDENS_FILE.read_text())
+    want = (pin["variant"], pin["files"][pin["variant"]]["sha256"])
+    got = (produced.get("embed_model"), produced.get("embed_model_sha256"))
+    if got != want:
+        print(
+            "ERROR: vectors.bin and goldens.json were built with a different model "
+            f"({got[0]}, sha256 {got[1]}) than the one currently pinned "
+            f"({want[0]}, sha256 {want[1]}). Bundling the pinned model beside them "
+            "would ship an inconsistent jar. Re-run the embed stage "
+            "(--stage embed, or make knowledge-build) and then assemble.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    onnx_path, tok_path = fetch_model(pin["variant"])
+
     # Build manifest
     manifest = {
-        "manifest_version": 1,
+        "manifest_version": 2,
         "mpe_version": version,
-        "embed_model": EMBED_MODEL,
-        "embed_model_digest": _get_model_digest(),
+        "embed_model": pin["variant"],
+        "embed_model_sha256": pin["files"][pin["variant"]]["sha256"],
+        "embed_tokenizer_sha256": pin["files"]["tokenizer.json"]["sha256"],
         "embed_dims": EMBED_DIMS,
+        "embed_doc_prefix": EMBED_DOC_PREFIX,
         "embed_query_prefix": EMBED_QUERY_PREFIX,
         "chunk_count": chunk_count,
         "build_timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -600,6 +590,9 @@ def run_assemble() -> Path:
         zf.write(CHUNKS_FILE, "chunks.jsonl")
         zf.write(VECTORS_FILE, "vectors.bin")
         zf.write(LEXICAL_FILE, "lexical-index.bin")
+        zf.write(onnx_path, "model.onnx")
+        zf.write(tok_path, "tokenizer.json")
+        zf.write(GOLDENS_FILE, "goldens.json")
         pom_text = pom_file.read_text(encoding="utf-8").replace("${project.version}", version)
         zf.writestr("META-INF/maven/io.github.manetu/mpe-knowledge/pom.xml", pom_text)
 

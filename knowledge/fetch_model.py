@@ -89,7 +89,7 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     record = "--record" in args
     args = [a for a in args if a != "--record"]
-    variant = args[0] if args else "model_quantized.onnx"
+    variant = args[0] if args else json.loads(PIN_FILE.read_text())["variant"]
     onnx_path, tok_path = fetch_model(variant, record=record)
     print(f"model:     {onnx_path}")
     print(f"tokenizer: {tok_path}")
