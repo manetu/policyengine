@@ -77,6 +77,55 @@ jobs:
           name: coverage-report
           path: coverage.out
 
+  go-min-version:
+    name: Go Minimum Version
+    runs-on: ubuntu-latest
+    # Read-only: this job posts nothing, so it does not need the workflow-level
+    # pull-requests: write.
+    permissions:
+      contents: read
+    env:
+      # Do not let the go command switch to the newer `toolchain` line, in any
+      # step (including `go mod download`).
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      # The `go` directive is the oldest Go a consumer of this module may use;
+      # the `toolchain` directive is what the other jobs (and releases) build
+      # with. Build and test with the former so the declared minimum stays true.
+      - name: Read the minimum Go version from go.mod
+        id: min
+        run: |
+          version=$(awk '/^go /{print $2; exit}' go.mod)
+          # A bare "1.27" names the language version; its first release is 1.27.0.
+          case "$version" in *.*.*) ;; *) version="$version.0" ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go ${{ steps.min.outputs.version }}
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ steps.min.outputs.version }}
+
+      - name: Install OPA
+        uses: open-policy-agent/setup-opa@950f159a49aa91f9323f36f1de81c7f6b5de9576 # v2.3.0
+        with:
+          version: latest
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Build, vet and test with the minimum Go
+        env:
+          MIN_GO: ${{ steps.min.outputs.version }}
+        run: |
+          go version
+          test "$(go env GOVERSION)" = "go${MIN_GO}"
+          go build ./...
+          go vet ./...
+          go test ./...
+
   go-vet:
     name: Go Vet
     runs-on: ubuntu-latest
