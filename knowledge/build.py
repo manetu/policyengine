@@ -231,6 +231,42 @@ GOLDEN_TEXTS = [
 ]
 
 
+def long_golden(chunks: list[dict[str, Any]]) -> str:
+    """A golden long enough to exercise BOTH truncation limits.
+
+    The fixed goldens above are all under 50 characters, so none can reach a
+    limit -- which meant a tokenizer silently clamping to 512 tokens instead of
+    2048 was invisible to this check. This one is assembled from the first
+    chunk of each distinct source page, in corpus order, until it passes
+    EMBED_MAX_INPUT_CHARS. Different pages cover different topics, so the tail
+    genuinely differs from the head, so the golden exercises long-input
+    handling end to end. It does NOT reliably detect truncation divergence by
+    cosine: mean pooling barely moves when a tail is cut (measured: a
+    deliberate 512-token clamp moved this golden's cosine only to 0.9806,
+    against a 0.99 floor). Truncation limits are verified by the exact-match
+    manifest assertion on the service side, not by this vector.
+    Deterministic for a given corpus.
+    """
+    seen: set[str] = set()
+    parts: list[str] = []
+    total = 0
+    for c in chunks:
+        if c["path"] in seen:
+            continue
+        seen.add(c["path"])
+        parts.append(c["text"])
+        total += len(c["text"]) + 2
+        if total > EMBED_MAX_INPUT_CHARS:
+            break
+    text = "\n\n".join(parts)
+    if len(text) <= EMBED_MAX_INPUT_CHARS:
+        raise RuntimeError(
+            "the long golden must exceed the character limit, or it cannot "
+            "detect truncation divergence"
+        )
+    return text
+
+
 def _load_pin() -> dict[str, Any]:
     return json.loads(PIN_FILE.read_text())
 
@@ -244,17 +280,20 @@ def _make_embedder():
     return Embedder(onnx_path, tok_path), pin
 
 
-def build_goldens(embedder, pin: dict[str, Any]) -> dict[str, Any]:
+def build_goldens(embedder, pin: dict[str, Any], chunks: list[dict[str, Any]]) -> dict[str, Any]:
     """Golden vectors plus the identity of the model that produced them.
 
     The same model produced vectors.bin in the same embed stage, so run_assemble
-    uses embed_model / embed_model_sha256 here to prove the bundled model matches.
+    uses embed_model / embed_model_sha256 / embed_tokenizer_sha256 here to prove
+    the bundled model and tokenizer match.
     """
-    vecs = embedder.embed_documents(GOLDEN_TEXTS)
+    texts = GOLDEN_TEXTS + [long_golden(chunks)]
+    vecs = embedder.embed_documents(texts)
     return {
         "embed_model": pin["variant"],
         "embed_model_sha256": pin["files"][pin["variant"]]["sha256"],
-        "texts": GOLDEN_TEXTS,
+        "embed_tokenizer_sha256": pin["files"]["tokenizer.json"]["sha256"],
+        "texts": texts,
         "vectors": [[float(x) for x in row] for row in vecs],
     }
 
@@ -303,8 +342,7 @@ def run_embed(batch_size: int = EMBED_BATCH_SIZE) -> np.ndarray:
 
     embedder, pin = _make_embedder()
     vectors = embed_chunks(chunks, batch_size=batch_size, embedder=embedder)
-    GOLDENS_FILE.write_text(json.dumps(build_goldens(embedder, pin)))
-    print(f"Wrote goldens -> {GOLDENS_FILE}")
+    goldens = build_goldens(embedder, pin, chunks)
 
     expected_bytes = len(chunks) * EMBED_DIMS * 4
     raw = vectors.astype("<f4").tobytes()  # little-endian float32
@@ -314,6 +352,13 @@ def run_embed(batch_size: int = EMBED_BATCH_SIZE) -> np.ndarray:
 
     VECTORS_FILE.write_bytes(raw)
     print(f"Wrote {len(raw):,} bytes -> {VECTORS_FILE}")
+
+    # Goldens go LAST. run_assemble trusts them as proof of which model and
+    # tokenizer produced vectors.bin, so they must not exist (or be fresh) until
+    # vectors.bin is fully written; a crash in between leaves the old goldens,
+    # which the guard then judges against the pin.
+    GOLDENS_FILE.write_text(json.dumps(goldens))
+    print(f"Wrote goldens -> {GOLDENS_FILE}")
     return vectors
 
 
@@ -552,19 +597,32 @@ def run_assemble() -> Path:
 
     pin = _load_pin()
     produced = json.loads(GOLDENS_FILE.read_text())
-    want = (pin["variant"], pin["files"][pin["variant"]]["sha256"])
-    got = (produced.get("embed_model"), produced.get("embed_model_sha256"))
+    want = (
+        pin["variant"],
+        pin["files"][pin["variant"]]["sha256"],
+        pin["files"]["tokenizer.json"]["sha256"],
+    )
+    got = (
+        produced.get("embed_model"),
+        produced.get("embed_model_sha256"),
+        produced.get("embed_tokenizer_sha256"),
+    )
     if got != want:
         print(
             "ERROR: vectors.bin and goldens.json were built with a different model "
-            f"({got[0]}, sha256 {got[1]}) than the one currently pinned "
-            f"({want[0]}, sha256 {want[1]}). Bundling the pinned model beside them "
+            f"or tokenizer (model {got[0]} sha256 {got[1]}, tokenizer sha256 {got[2]}) "
+            f"than the ones currently pinned (model {want[0]} sha256 {want[1]}, "
+            f"tokenizer sha256 {want[2]}). Bundling the pinned files beside them "
             "would ship an inconsistent jar. Re-run the embed stage "
             "(--stage embed, or make knowledge-build) and then assemble.",
             file=sys.stderr,
         )
         sys.exit(1)
     onnx_path, tok_path = fetch_model(pin["variant"])
+
+    # Imported here, like in _make_embedder, to keep onnxruntime off the
+    # import path of the stages that do not embed.
+    from embed_onnx import MAX_TOKENS
 
     # Build manifest
     manifest = {
@@ -576,6 +634,10 @@ def run_assemble() -> Path:
         "embed_dims": EMBED_DIMS,
         "embed_doc_prefix": EMBED_DOC_PREFIX,
         "embed_query_prefix": EMBED_QUERY_PREFIX,
+        # Truncation limits are configuration, not arithmetic: record them so a
+        # consumer can assert equality instead of inferring it from vectors.
+        "embed_max_input_chars": EMBED_MAX_INPUT_CHARS,
+        "embed_max_tokens": MAX_TOKENS,
         "chunk_count": chunk_count,
         "build_timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "doc_commit_sha": doc_commit_sha,
