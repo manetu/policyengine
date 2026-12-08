@@ -2,6 +2,11 @@ module github.com/manetu/policyengine
 
 go 1.27
 
+// The go line is the oldest Go a consumer may use, and CI builds and tests with
+// exactly that (job go-min-version). It is 1.27 because the audit verifier uses
+// crypto/mldsa (ML-DSA-87, FIPS 204), which first shipped in Go 1.27, so this
+// raises the floor for consumers. The toolchain line is the patched Go we build
+// and release with (govulncheck reports nothing in code we call).
 toolchain go1.27.5
 
 require (
