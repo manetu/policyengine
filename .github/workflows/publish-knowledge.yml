@@ -24,35 +24,16 @@ jobs:
           cache: 'pip'
           cache-dependency-path: knowledge/requirements.txt
 
-      - name: Install Ollama
-        run: |
-          curl -fsSL https://ollama.com/install.sh | sh
-          ollama --version
-
-      - name: Cache Ollama models
+      # The build fetches the pinned ONNX model and tokenizer from the upstream
+      # URL recorded in model_pin.json and verifies them against the SHA256s
+      # there. Cache them against that file so a re-pin changes the key and
+      # refetches, and an unchanged pin costs nothing. This replaces the Ollama
+      # model cache: the build no longer embeds through a server.
+      - name: Cache the pinned ONNX model
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.ollama/models
-          key: ${{ runner.os }}-ollama-nomic-embed-text-v1.5
-          restore-keys: |
-            ${{ runner.os }}-ollama-
-
-      - name: Start Ollama server
-        run: |
-          nohup ollama serve > /tmp/ollama.log 2>&1 &
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:11434/api/version >/dev/null; then
-              echo "Ollama ready"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Ollama did not become ready"
-          tail -50 /tmp/ollama.log
-          exit 1
-
-      - name: Pull embedding model
-        run: ollama pull nomic-embed-text:v1.5
+          path: knowledge/.model-cache
+          key: ${{ runner.os }}-onnx-${{ hashFiles('knowledge/model_pin.json') }}
 
       - name: Extract version from tag
         id: version
@@ -62,9 +43,6 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Build knowledge artifact
-        env:
-          OLLAMA_HOST: http://localhost:11434
-          MPE_OLLAMA_MODEL: nomic-embed-text:v1.5
         run: VERSION=${{ steps.version.outputs.version }} make knowledge-build
 
       - name: Set up Java
