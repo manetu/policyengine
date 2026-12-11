@@ -28,6 +28,7 @@ a defect in the documentation. Please [open an issue](https://github.com/manetu/
 | [Verification Bundle Schema](/reference/verification-bundle-schema) | The `.mpeb` bundle format (a protobuf message) and the offline verification steps that use the rules below. |
 | [`mpe audit` CLI reference](/reference/cli/audit) | How to run the reference implementation: flags, output, exit codes. |
 | [Audit & Access Records](/concepts/audit) | Conceptual overview. |
+| [FIPS build](/reference/fips-build) | How to obtain and check the FIPS 140 variant of the reference implementation. |
 
 The words MUST, MUST NOT and SHOULD are used as in RFC 2119.
 

@@ -126,6 +126,46 @@ jobs:
           go vet ./...
           go test ./...
 
+  go-fips:
+    name: Go FIPS
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install OPA
+        uses: open-policy-agent/setup-opa@950f159a49aa91f9323f36f1de81c7f6b5de9576 # v2.3.0
+        with:
+          version: latest
+
+      - name: Download dependencies
+        run: go mod download
+
+      # GODEBUG=fips140=only: ML-DSA-87 verification (and everything else) must
+      # use only approved algorithms. Regal-based lint tests skip themselves
+      # because OPA's crypto.md5 builtin is not permitted in this mode.
+      - name: Test with FIPS 140-only mode
+        run: make test_fips
+
+      # The release variant links the Go Cryptographic Module v1.26.0.
+      - name: Build the FIPS release variant
+        run: make build_fips
+
+      # Run the audit tests with the FIPS-variant toolchain config too, so the
+      # frozen module (not the in-tree one) executes ML-DSA verification.
+      - name: Test against the frozen v1.26.0 module in FIPS-only mode
+        env:
+          GOFIPS140: v1.26.0
+          GODEBUG: fips140=only
+        run: go test ./pkg/audit/... ./internal/audit/... ./cmd/mpe/subcommands/audit/...
+
   go-vet:
     name: Go Vet
     runs-on: ubuntu-latest

@@ -121,6 +121,7 @@ const sidebars: SidebarsConfig = {
         'reference/access-record',
         'reference/audit-integrity-spec',
         'reference/verification-bundle-schema',
+        'reference/fips-build',
       ],
     },
     {

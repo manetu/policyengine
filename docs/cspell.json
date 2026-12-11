@@ -11,11 +11,27 @@
     "*.min.js",
     "*.min.css"
   ],
+  "ignoreRegExpList": [
+    "\\b[A-Za-z0-9_-]{40,}\\b"
+  ],
   "words": [
     "Manetu",
     "PolicyEngine",
     "YYYYMMDDTHHMMSSZ",
     "GOMAXPROCS",
+    "GOFIPS",
+    "GODEBUG",
+    "GOROOT",
+    "inprocess",
+    "CMVP",
+    "CAVP",
+    "mpeb",
+    "CNSA",
+    "secp",
+    "mldsa",
+    "MLKEM",
+    "informationally",
+    "replayable",
     "nohup",
     "ckpt",
     "unrequested",

@@ -43,6 +43,22 @@ jobs:
           cp NOTICES cmd/mpe/kodata/
           cp LICENSE cmd/mpe/kodata/
 
+      # Check the FIPS variant before anything is pushed, so a binary that does
+      # not link the certified FIPS module cannot leave a half-published release.
+      # --local loads the image into the runner's Docker daemon, from which the
+      # binary is copied out; ko cannot load a multi-platform image, so the
+      # linux/amd64 build of the same source stands in for both platforms.
+      - name: Verify the FIPS image binary
+        env:
+          KO_DOCKER_REPO: ko.local
+          GOFIPS140: v1.26.0
+        run: |
+          ref=$(ko build --local --platform=linux/amd64 --base-import-paths github.com/manetu/policyengine/cmd/mpe)
+          cid=$(docker create "$ref")
+          docker cp "$cid:/ko-app/mpe" ./mpe-fips-check
+          docker rm "$cid" >/dev/null
+          ./scripts/verify-fips-build.sh ./mpe-fips-check
+
       - name: Build and publish Docker image
         env:
           KO_DOCKER_REPO: ghcr.io/manetu/policyengine
@@ -56,5 +72,19 @@ jobs:
             --push \
             github.com/manetu/policyengine/cmd/mpe
 
-
-
+      # FIPS variant: ko inherits GOFIPS140, so the same build links the Go
+      # Cryptographic Module v1.26.0 and defaults to fips140=on. Tagged -fips and
+      # never :latest.
+      - name: Build and publish FIPS Docker image
+        env:
+          KO_DOCKER_REPO: ghcr.io/manetu/policyengine
+          GOFIPS140: v1.26.0
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/}
+          VERSION_PKG=github.com/manetu/policyengine/cmd/mpe/version
+          export GOFLAGS="-ldflags=-X=${VERSION_PKG}.Version=${VERSION}"
+          ko build --platform=linux/amd64,linux/arm64 \
+            --base-import-paths \
+            --tags=${VERSION}-fips \
+            --push \
+            github.com/manetu/policyengine/cmd/mpe
