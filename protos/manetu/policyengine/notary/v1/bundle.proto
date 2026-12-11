@@ -1,0 +1,93 @@
+// Copyright © Manetu, Inc.  All rights reserved
+syntax = "proto3";
+
+package manetu.policyengine.notary.v1;
+
+import "manetu/policyengine/notary/v1/crypto.proto";
+
+option go_package = "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1;notaryv1";
+
+// Where a record sits in its root's tree. None of these fields is signed by
+// itself; each is checked against the signed root (see the audit integrity
+// specification).
+message MerkleProof {
+  message Step {
+    enum Side {
+      SIDE_UNSPECIFIED = 0;
+      LEFT             = 1;
+      RIGHT            = 2;
+    }
+    bytes hash = 1;
+    Side  side = 2;
+  }
+  uint64        leaf_index = 1;  // 0-based position of the leaf in the root's tree
+  uint32        partition  = 2;  // the record's partition
+  int64         offset     = 3;  // the record's sequence offset within the partition
+  int64         notary_ts  = 4;  // the root's notary_ts_to, epoch milliseconds
+  repeated Step audit_path = 5;  // sibling hashes from the leaf upward
+}
+
+message BundledRecord {
+  string        record_id = 1;  // bound to the metadata.id inside record_pb
+  string        root_id   = 2;  // the key of the signed root that covers this record
+  bytes         record_pb = 3;  // verbatim AccessRecord bytes
+  HashAlgorithm hash_alg  = 4;
+  bytes         leaf_hash = 5;  // digest of record_pb under hash_alg
+  MerkleProof   proof     = 6;
+}
+
+// Where a root's signed envelope is stored in immudb, with the proofs that tie
+// that entry to a state immudb signed. The anchor is unsigned: a verifier checks
+// every field below against the signed root and a pinned immudb key (see the
+// audit integrity specification, "immudb anchor"). All hashes are SHA-256,
+// immudb's own, whatever hash_alg the root uses.
+message ImmudbAnchor {
+  uint64 tx_id           = 1;
+  string database        = 2;  // the database the transaction was read from; must be non-empty
+  // Sibling hashes that fold entry_hash (always entry 0, so every sibling is a
+  // right sibling) up to tx_eh. Empty for a single-entry transaction, which is
+  // all the notary writes.
+  repeated bytes inclusion_proof = 3;
+  bytes  tx_hash         = 4;  // immudb ALH (SHA-256, immudb's own)
+  uint32 tx_nentries     = 5;  // number of entries in the transaction
+  bytes  tx_eh           = 6;  // root of the HTree over the transaction's entries (32 bytes)
+  bytes  state_signature = 7;  // immudb's ECDSA P-256 signature over the signed state
+  bytes  state_pubkey    = 8;  // advisory only; never a trust root
+  bytes  entry_hash      = 9;  // the HTree leaf for the stored envelope, recomputed by the verifier
+  int64  tx_ts           = 10; // the transaction's time, epoch seconds
+  int32  tx_version      = 11; // transaction header version; a verifier accepts only 1
+  uint64 tx_bl_tx_id     = 12; // header: id of the last transaction in the binary-linking tree
+  bytes  tx_bl_root      = 13; // header: root of the binary-linking tree (32 bytes)
+  bytes  tx_prev_alh     = 14; // ALH of the preceding transaction (32 bytes)
+}
+
+message S3Anchor {
+  string        bucket         = 1;
+  string        key            = 2;
+  string        version_id     = 3;
+  HashAlgorithm digest_alg     = 4;
+  bytes         content_digest = 5;  // digest of the stored signed-root envelope
+}
+
+message AnchorRef {
+  oneof anchor {
+    ImmudbAnchor immudb = 1;
+    S3Anchor     s3     = 2;
+  }
+}
+
+message AnchorRefs {
+  repeated AnchorRef refs = 1;
+}
+
+// One shape for single-record and set bundles. A predecessor root is simply
+// another signed_roots entry.
+message VerificationBundle {
+  string                 type                  = 1;  // "manetu-audit-verification-bundle"
+  uint32                 schema_major          = 2;
+  uint32                 schema_minor          = 3;
+  repeated BundledRecord records               = 4;
+  map<string, bytes>     signed_roots          = 5;  // root_id -> serialized SignedEnvelope
+  map<string, AnchorRefs> anchor_refs          = 6;  // root_id -> anchors
+  repeated string        requested_ids         = 7;  // declared, unsigned
+}

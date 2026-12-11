@@ -10,6 +10,7 @@
 package eventsv1
 
 import (
+	v1 "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -445,128 +446,6 @@ func (*AccessRecord_GrantReason) isAccessRecord_OverrideReason() {}
 
 func (*AccessRecord_DenyReason) isAccessRecord_OverrideReason() {}
 
-type Integrity struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	LeafHash      []byte                 `protobuf:"bytes,1,opt,name=leaf_hash,json=leafHash,proto3" json:"leaf_hash,omitempty"`
-	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
-	KeyId         string                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
-	SigAlg        string                 `protobuf:"bytes,4,opt,name=sig_alg,json=sigAlg,proto3" json:"sig_alg,omitempty"` // "Ed25519" / "ECDSA-RFC6979"
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Integrity) Reset() {
-	*x = Integrity{}
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Integrity) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Integrity) ProtoMessage() {}
-
-func (x *Integrity) ProtoReflect() protoreflect.Message {
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Integrity.ProtoReflect.Descriptor instead.
-func (*Integrity) Descriptor() ([]byte, []int) {
-	return file_manetu_policyengine_events_v1_message_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *Integrity) GetLeafHash() []byte {
-	if x != nil {
-		return x.LeafHash
-	}
-	return nil
-}
-
-func (x *Integrity) GetSignature() []byte {
-	if x != nil {
-		return x.Signature
-	}
-	return nil
-}
-
-func (x *Integrity) GetKeyId() string {
-	if x != nil {
-		return x.KeyId
-	}
-	return ""
-}
-
-func (x *Integrity) GetSigAlg() string {
-	if x != nil {
-		return x.SigAlg
-	}
-	return ""
-}
-
-// Canonical bytes = verbatim record_pb bytes from the upstream accesslog topic.
-// leaf_hash = SHA-256(record_pb).  Do NOT re-encode.
-type SignedAccessRecord struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RecordPb      []byte                 `protobuf:"bytes,1,opt,name=record_pb,json=recordPb,proto3" json:"record_pb,omitempty"` // verbatim AccessRecord bytes, untouched
-	Integrity     *Integrity             `protobuf:"bytes,2,opt,name=integrity,proto3" json:"integrity,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SignedAccessRecord) Reset() {
-	*x = SignedAccessRecord{}
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SignedAccessRecord) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SignedAccessRecord) ProtoMessage() {}
-
-func (x *SignedAccessRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SignedAccessRecord.ProtoReflect.Descriptor instead.
-func (*SignedAccessRecord) Descriptor() ([]byte, []int) {
-	return file_manetu_policyengine_events_v1_message_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *SignedAccessRecord) GetRecordPb() []byte {
-	if x != nil {
-		return x.RecordPb
-	}
-	return nil
-}
-
-func (x *SignedAccessRecord) GetIntegrity() *Integrity {
-	if x != nil {
-		return x.Integrity
-	}
-	return nil
-}
-
 type AccessRecord_Metadata struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Timestamp     *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
@@ -578,7 +457,7 @@ type AccessRecord_Metadata struct {
 
 func (x *AccessRecord_Metadata) Reset() {
 	*x = AccessRecord_Metadata{}
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[3]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -590,7 +469,7 @@ func (x *AccessRecord_Metadata) String() string {
 func (*AccessRecord_Metadata) ProtoMessage() {}
 
 func (x *AccessRecord_Metadata) ProtoReflect() protoreflect.Message {
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[3]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -637,7 +516,7 @@ type AccessRecord_Principal struct {
 
 func (x *AccessRecord_Principal) Reset() {
 	*x = AccessRecord_Principal{}
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[4]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -649,7 +528,7 @@ func (x *AccessRecord_Principal) String() string {
 func (*AccessRecord_Principal) ProtoMessage() {}
 
 func (x *AccessRecord_Principal) ProtoReflect() protoreflect.Message {
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[4]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -680,16 +559,17 @@ func (x *AccessRecord_Principal) GetRealm() string {
 }
 
 type AccessRecord_PolicyReference struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mrn           string                 `protobuf:"bytes,1,opt,name=mrn,proto3" json:"mrn,omitempty"` // mrn+fingerprint uniquely identify the policy document
-	Fingerprint   []byte                 `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Mrn            string                 `protobuf:"bytes,1,opt,name=mrn,proto3" json:"mrn,omitempty"` // mrn+fingerprint uniquely identify the policy document
+	Fingerprint    []byte                 `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	FingerprintAlg v1.HashAlgorithm       `protobuf:"varint,3,opt,name=fingerprint_alg,json=fingerprintAlg,proto3,enum=manetu.policyengine.notary.v1.HashAlgorithm" json:"fingerprint_alg,omitempty"` // algorithm of fingerprint
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *AccessRecord_PolicyReference) Reset() {
 	*x = AccessRecord_PolicyReference{}
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[5]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -701,7 +581,7 @@ func (x *AccessRecord_PolicyReference) String() string {
 func (*AccessRecord_PolicyReference) ProtoMessage() {}
 
 func (x *AccessRecord_PolicyReference) ProtoReflect() protoreflect.Message {
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[5]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -731,6 +611,13 @@ func (x *AccessRecord_PolicyReference) GetFingerprint() []byte {
 	return nil
 }
 
+func (x *AccessRecord_PolicyReference) GetFingerprintAlg() v1.HashAlgorithm {
+	if x != nil {
+		return x.FingerprintAlg
+	}
+	return v1.HashAlgorithm(0)
+}
+
 type AccessRecord_BundleReference struct {
 	state         protoimpl.MessageState                  `protogen:"open.v1"`
 	Id            string                                  `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // operation or role-mrn
@@ -746,7 +633,7 @@ type AccessRecord_BundleReference struct {
 
 func (x *AccessRecord_BundleReference) Reset() {
 	*x = AccessRecord_BundleReference{}
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[6]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -758,7 +645,7 @@ func (x *AccessRecord_BundleReference) String() string {
 func (*AccessRecord_BundleReference) ProtoMessage() {}
 
 func (x *AccessRecord_BundleReference) ProtoReflect() protoreflect.Message {
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[6]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -833,7 +720,7 @@ type AccessRecord_Duration struct {
 
 func (x *AccessRecord_Duration) Reset() {
 	*x = AccessRecord_Duration{}
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[7]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -845,7 +732,7 @@ func (x *AccessRecord_Duration) String() string {
 func (*AccessRecord_Duration) ProtoMessage() {}
 
 func (x *AccessRecord_Duration) ProtoReflect() protoreflect.Message {
-	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[7]
+	mi := &file_manetu_policyengine_events_v1_message_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -879,7 +766,7 @@ var File_manetu_policyengine_events_v1_message_proto protoreflect.FileDescriptor
 
 const file_manetu_policyengine_events_v1_message_proto_rawDesc = "" +
 	"\n" +
-	"+manetu/policyengine/events/v1/message.proto\x12\x1dmanetu.policyengine.events.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa7\x11\n" +
+	"+manetu/policyengine/events/v1/message.proto\x12\x1dmanetu.policyengine.events.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a*manetu/policyengine/notary/v1/crypto.proto\"\xff\x11\n" +
 	"\fAccessRecord\x12P\n" +
 	"\bmetadata\x18\x01 \x01(\v24.manetu.policyengine.events.v1.AccessRecord.MetadataR\bmetadata\x12S\n" +
 	"\tprincipal\x18\x02 \x01(\v25.manetu.policyengine.events.v1.AccessRecord.PrincipalR\tprincipal\x12\x1c\n" +
@@ -905,10 +792,11 @@ const file_manetu_policyengine_events_v1_message_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
 	"\tPrincipal\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\tR\asubject\x12\x14\n" +
-	"\x05realm\x18\x02 \x01(\tR\x05realm\x1aE\n" +
+	"\x05realm\x18\x02 \x01(\tR\x05realm\x1a\x9c\x01\n" +
 	"\x0fPolicyReference\x12\x10\n" +
 	"\x03mrn\x18\x01 \x01(\tR\x03mrn\x12 \n" +
-	"\vfingerprint\x18\x02 \x01(\fR\vfingerprint\x1a\xaf\x05\n" +
+	"\vfingerprint\x18\x02 \x01(\fR\vfingerprint\x12U\n" +
+	"\x0ffingerprint_alg\x18\x03 \x01(\x0e2,.manetu.policyengine.notary.v1.HashAlgorithmR\x0efingerprintAlg\x1a\xaf\x05\n" +
 	"\x0fBundleReference\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12W\n" +
 	"\bpolicies\x18\x02 \x03(\v2;.manetu.policyengine.events.v1.AccessRecord.PolicyReferenceR\bpolicies\x12P\n" +
@@ -955,15 +843,7 @@ const file_manetu_policyengine_events_v1_message_proto_rawDesc = "" +
 	"NOT_DENIED\x10\x00\x12\x10\n" +
 	"\fJWT_REQUIRED\x10\x01\x12\x15\n" +
 	"\x11OPERATOR_REQUIRED\x10\x02B\x11\n" +
-	"\x0foverride_reason\"v\n" +
-	"\tIntegrity\x12\x1b\n" +
-	"\tleaf_hash\x18\x01 \x01(\fR\bleafHash\x12\x1c\n" +
-	"\tsignature\x18\x02 \x01(\fR\tsignature\x12\x15\n" +
-	"\x06key_id\x18\x03 \x01(\tR\x05keyId\x12\x17\n" +
-	"\asig_alg\x18\x04 \x01(\tR\x06sigAlg\"y\n" +
-	"\x12SignedAccessRecord\x12\x1b\n" +
-	"\trecord_pb\x18\x01 \x01(\fR\brecordPb\x12F\n" +
-	"\tintegrity\x18\x02 \x01(\v2(.manetu.policyengine.events.v1.IntegrityR\tintegrityB\x9a\x02\n" +
+	"\x0foverride_reasonB\x9a\x02\n" +
 	"!com.manetu.policyengine.events.v1B\fMessageProtoP\x01ZPgithub.com/manetu/policyengine/pkg/protos/manetu/policyengine/events/v1;eventsv1\xa2\x02\x03MPE\xaa\x02\x1dManetu.Policyengine.Events.V1\xca\x02\x1dManetu\\Policyengine\\Events\\V1\xe2\x02)Manetu\\Policyengine\\Events\\V1\\GPBMetadata\xea\x02 Manetu::Policyengine::Events::V1b\x06proto3"
 
 var (
@@ -979,7 +859,7 @@ func file_manetu_policyengine_events_v1_message_proto_rawDescGZIP() []byte {
 }
 
 var file_manetu_policyengine_events_v1_message_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_manetu_policyengine_events_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_manetu_policyengine_events_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_manetu_policyengine_events_v1_message_proto_goTypes = []any{
 	(AccessRecord_Decision)(0),                   // 0: manetu.policyengine.events.v1.AccessRecord.Decision
 	(AccessRecord_BypassGrantReason)(0),          // 1: manetu.policyengine.events.v1.AccessRecord.BypassGrantReason
@@ -987,33 +867,32 @@ var file_manetu_policyengine_events_v1_message_proto_goTypes = []any{
 	(AccessRecord_BundleReference_Phase)(0),      // 3: manetu.policyengine.events.v1.AccessRecord.BundleReference.Phase
 	(AccessRecord_BundleReference_ReasonCode)(0), // 4: manetu.policyengine.events.v1.AccessRecord.BundleReference.ReasonCode
 	(*AccessRecord)(nil),                         // 5: manetu.policyengine.events.v1.AccessRecord
-	(*Integrity)(nil),                            // 6: manetu.policyengine.events.v1.Integrity
-	(*SignedAccessRecord)(nil),                   // 7: manetu.policyengine.events.v1.SignedAccessRecord
-	(*AccessRecord_Metadata)(nil),                // 8: manetu.policyengine.events.v1.AccessRecord.Metadata
-	(*AccessRecord_Principal)(nil),               // 9: manetu.policyengine.events.v1.AccessRecord.Principal
-	(*AccessRecord_PolicyReference)(nil),         // 10: manetu.policyengine.events.v1.AccessRecord.PolicyReference
-	(*AccessRecord_BundleReference)(nil),         // 11: manetu.policyengine.events.v1.AccessRecord.BundleReference
-	(*AccessRecord_Duration)(nil),                // 12: manetu.policyengine.events.v1.AccessRecord.Duration
-	nil,                                          // 13: manetu.policyengine.events.v1.AccessRecord.Metadata.EnvEntry
-	nil,                                          // 14: manetu.policyengine.events.v1.AccessRecord.Duration.PhasesEntry
-	(*timestamppb.Timestamp)(nil),                // 15: google.protobuf.Timestamp
+	(*AccessRecord_Metadata)(nil),                // 6: manetu.policyengine.events.v1.AccessRecord.Metadata
+	(*AccessRecord_Principal)(nil),               // 7: manetu.policyengine.events.v1.AccessRecord.Principal
+	(*AccessRecord_PolicyReference)(nil),         // 8: manetu.policyengine.events.v1.AccessRecord.PolicyReference
+	(*AccessRecord_BundleReference)(nil),         // 9: manetu.policyengine.events.v1.AccessRecord.BundleReference
+	(*AccessRecord_Duration)(nil),                // 10: manetu.policyengine.events.v1.AccessRecord.Duration
+	nil,                                          // 11: manetu.policyengine.events.v1.AccessRecord.Metadata.EnvEntry
+	nil,                                          // 12: manetu.policyengine.events.v1.AccessRecord.Duration.PhasesEntry
+	(*timestamppb.Timestamp)(nil),                // 13: google.protobuf.Timestamp
+	(v1.HashAlgorithm)(0),                        // 14: manetu.policyengine.notary.v1.HashAlgorithm
 }
 var file_manetu_policyengine_events_v1_message_proto_depIdxs = []int32{
-	8,  // 0: manetu.policyengine.events.v1.AccessRecord.metadata:type_name -> manetu.policyengine.events.v1.AccessRecord.Metadata
-	9,  // 1: manetu.policyengine.events.v1.AccessRecord.principal:type_name -> manetu.policyengine.events.v1.AccessRecord.Principal
+	6,  // 0: manetu.policyengine.events.v1.AccessRecord.metadata:type_name -> manetu.policyengine.events.v1.AccessRecord.Metadata
+	7,  // 1: manetu.policyengine.events.v1.AccessRecord.principal:type_name -> manetu.policyengine.events.v1.AccessRecord.Principal
 	0,  // 2: manetu.policyengine.events.v1.AccessRecord.decision:type_name -> manetu.policyengine.events.v1.AccessRecord.Decision
-	11, // 3: manetu.policyengine.events.v1.AccessRecord.references:type_name -> manetu.policyengine.events.v1.AccessRecord.BundleReference
+	9,  // 3: manetu.policyengine.events.v1.AccessRecord.references:type_name -> manetu.policyengine.events.v1.AccessRecord.BundleReference
 	1,  // 4: manetu.policyengine.events.v1.AccessRecord.grant_reason:type_name -> manetu.policyengine.events.v1.AccessRecord.BypassGrantReason
 	2,  // 5: manetu.policyengine.events.v1.AccessRecord.deny_reason:type_name -> manetu.policyengine.events.v1.AccessRecord.BypassDenyReason
-	12, // 6: manetu.policyengine.events.v1.AccessRecord.duration:type_name -> manetu.policyengine.events.v1.AccessRecord.Duration
-	6,  // 7: manetu.policyengine.events.v1.SignedAccessRecord.integrity:type_name -> manetu.policyengine.events.v1.Integrity
-	15, // 8: manetu.policyengine.events.v1.AccessRecord.Metadata.timestamp:type_name -> google.protobuf.Timestamp
-	13, // 9: manetu.policyengine.events.v1.AccessRecord.Metadata.env:type_name -> manetu.policyengine.events.v1.AccessRecord.Metadata.EnvEntry
-	10, // 10: manetu.policyengine.events.v1.AccessRecord.BundleReference.policies:type_name -> manetu.policyengine.events.v1.AccessRecord.PolicyReference
+	10, // 6: manetu.policyengine.events.v1.AccessRecord.duration:type_name -> manetu.policyengine.events.v1.AccessRecord.Duration
+	13, // 7: manetu.policyengine.events.v1.AccessRecord.Metadata.timestamp:type_name -> google.protobuf.Timestamp
+	11, // 8: manetu.policyengine.events.v1.AccessRecord.Metadata.env:type_name -> manetu.policyengine.events.v1.AccessRecord.Metadata.EnvEntry
+	14, // 9: manetu.policyengine.events.v1.AccessRecord.PolicyReference.fingerprint_alg:type_name -> manetu.policyengine.notary.v1.HashAlgorithm
+	8,  // 10: manetu.policyengine.events.v1.AccessRecord.BundleReference.policies:type_name -> manetu.policyengine.events.v1.AccessRecord.PolicyReference
 	0,  // 11: manetu.policyengine.events.v1.AccessRecord.BundleReference.decision:type_name -> manetu.policyengine.events.v1.AccessRecord.Decision
 	3,  // 12: manetu.policyengine.events.v1.AccessRecord.BundleReference.phase:type_name -> manetu.policyengine.events.v1.AccessRecord.BundleReference.Phase
 	4,  // 13: manetu.policyengine.events.v1.AccessRecord.BundleReference.reason_code:type_name -> manetu.policyengine.events.v1.AccessRecord.BundleReference.ReasonCode
-	14, // 14: manetu.policyengine.events.v1.AccessRecord.Duration.phases:type_name -> manetu.policyengine.events.v1.AccessRecord.Duration.PhasesEntry
+	12, // 14: manetu.policyengine.events.v1.AccessRecord.Duration.phases:type_name -> manetu.policyengine.events.v1.AccessRecord.Duration.PhasesEntry
 	15, // [15:15] is the sub-list for method output_type
 	15, // [15:15] is the sub-list for method input_type
 	15, // [15:15] is the sub-list for extension type_name
@@ -1036,7 +915,7 @@ func file_manetu_policyengine_events_v1_message_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_manetu_policyengine_events_v1_message_proto_rawDesc), len(file_manetu_policyengine_events_v1_message_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   10,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

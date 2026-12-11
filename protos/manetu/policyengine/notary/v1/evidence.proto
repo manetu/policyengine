@@ -1,0 +1,56 @@
+// Copyright © Manetu, Inc.  All rights reserved
+syntax = "proto3";
+
+package manetu.policyengine.notary.v1;
+
+import "manetu/policyengine/notary/v1/crypto.proto";
+
+option go_package = "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1;notaryv1";
+
+message RetentionPolicy {
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    RETAIN_ALL       = 1;
+    RELATIVE         = 2;
+  }
+  Mode   mode     = 1;
+  string duration = 2;  // ISO-8601 duration (e.g. "P6M"); only for RELATIVE
+}
+
+// Payload of a SignedEnvelope(payload_type = root). Serialized once, signed as
+// produced, and carried verbatim.
+message SignedRoot {
+  uint32          format_version  = 1;
+  HashAlgorithm   hash_alg        = 2;
+  string          key_id          = 3;  // must equal the envelope signature key_id
+  string          root_id         = 4;
+  bytes           root_hash       = 5;
+  uint64          tree_size       = 6;
+  uint32          partition       = 7;
+  uint32          partition_count = 8;
+  // The first and last source offsets the root covers. A partition that has
+  // sealed nothing yet signs a never-sealed heartbeat whose from_seq and to_seq
+  // are both 2^64-1: offset -1 carried as an unsigned value, since 0 is a real
+  // offset. A heartbeat holds no leaves.
+  uint64          from_seq        = 9;
+  uint64          to_seq          = 10;
+  string          prev_root_id    = 11;  // empty for the genesis root
+  bytes           prev_root_hash  = 12;
+  int64           notary_ts_from  = 13;
+  int64           notary_ts_to    = 14;
+  RetentionPolicy retention       = 15;
+}
+
+// Payload of a SignedEnvelope(payload_type = head): the per-partition pointer
+// to the latest anchored root.
+message SignedHead {
+  uint32        format_version = 1;
+  HashAlgorithm hash_alg       = 2;
+  string        key_id         = 3;
+  uint32        partition      = 4;
+  string        root_id        = 5;
+  bytes         root_hash      = 6;
+  uint64        to_seq         = 7;
+  int64         notary_ts_to   = 8;
+  int64         head_ts        = 9;
+}
