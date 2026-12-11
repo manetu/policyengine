@@ -1,0 +1,111 @@
+{
+  "note" : "SYNTHETIC fixtures: ephemeral, publicly derivable test keys; not production-signed. stdout and exit_code are the output recorded for each bundle when it was generated.",
+  "trusted_now" : 1790000000000,
+  "cases" : {
+    "duplicate-different-hash" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-dup: TAMPERED (record id \"golden-dup\" appears with 2 different leaf hashes (relabelling or substitution): (partition 3, offset 600) leaf_hash 68548bcbf0bf58173fe316dcb7820c983f61c64ad33caaae8e2bf5a8f587cb7f7bc9feee3d60e41d1fe59d8e056bb59d; (partition 3, offset 601) leaf_hash 40ad70acce808fc1a587f2fae2c5c23485c89f81b2cf2ba40625b56ea32ae11e54b022596401012c70e735e64cc8ff3b; merkle=OK, partition=3 offset=600)\nRecord golden-dup: TAMPERED (record id \"golden-dup\" appears with 2 different leaf hashes (relabelling or substitution): (partition 3, offset 600) leaf_hash 68548bcbf0bf58173fe316dcb7820c983f61c64ad33caaae8e2bf5a8f587cb7f7bc9feee3d60e41d1fe59d8e056bb59d; (partition 3, offset 601) leaf_hash 40ad70acce808fc1a587f2fae2c5c23485c89f81b2cf2ba40625b56ea32ae11e54b022596401012c70e735e64cc8ff3b; merkle=OK, partition=3 offset=601)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nDuplicate record id (ANOMALY): golden-dup appears with different leaf hashes at partition 3 offset 600; partition 3 offset 601\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 0 of 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "one id sealed twice with different content: both positions emitted, each with its own sealed bytes; an anomaly"
+    },
+    "duplicate-same-hash" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-dup: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=500)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "one id sealed twice with identical content: benign, one record emitted"
+    },
+    "edge-large-values" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-edge-4: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=2147483647 offset=9007199254740997)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "offsets above 2^53 and the largest partition number the bundles exercise (2^31-1)"
+    },
+    "immudb-mismatched-root" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: FAILED — 0 verified, 0 consistent, 1 failed, 0 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [immudb tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] immudb database 'goldendb' tx_id=7  # tx_hash=2a747ee3c49a60b861ec05e8f2342589c506b0d4dd694554c3603309075791a5 inclusion_proof_len=0\n",
+      "stderr" : "",
+      "args" : [ "--immudb-public-key", "immudb-public-key.pem" ],
+      "doc" : "a genuine immudb anchor that commits to a different root"
+    },
+    "immudb-verified" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: VERIFIED — 1 verified, 0 consistent, 0 failed, 0 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [immudb tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] immudb database 'goldendb' tx_id=7  # tx_hash=0204cb58c0f1f37a1e4643c0c8d56b154d19556a83a39dd21e46872aa4ee1880 inclusion_proof_len=0\n",
+      "stderr" : "",
+      "args" : [ "--immudb-public-key", "immudb-public-key.pem", "--require-anchor", "immudb" ],
+      "doc" : "immudb anchor: entry hash, ALH binding and signed state"
+    },
+    "s3-mismatched-root" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: FAILED — 0 verified, 0 consistent, 1 failed, 0 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ "--require-anchor", "s3" ],
+      "doc" : "s3 anchor bound to a different root"
+    },
+    "s3-verified" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: CONSISTENT — 0 verified, 1 consistent, 0 failed, 0 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [s3 tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] aws s3api head-object --bucket 'golden-audit-roots' --key 'roots/3/0000001780000000123-tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX.pb' --version-id 'golden-v1'\n",
+      "stderr" : "",
+      "args" : [ "--require-anchor", "s3" ],
+      "doc" : "s3 anchor: content_digest binds to the signed root envelope"
+    },
+    "set-heartbeat" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-hb-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=300)\nRecord golden-hb-2: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=301)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\nRequested ids: OK — all 2 declared requested_ids present (declaration is unsigned)\nAll 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "records either side of a heartbeat root, the heartbeat shipped as chain closure"
+    },
+    "set-tampered" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-set-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=200)\nRecord golden-set-3: TAMPERED (leaf hash mismatch: record_pb has been modified; partition=3 offset=202)\nRecord golden-set-5: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=204)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\nRequested ids: OK — all 3 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 2 of 3 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "set bundle with one record altered"
+    },
+    "set-verified" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-set-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=200)\nRecord golden-set-3: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=202)\nRecord golden-set-5: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=204)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\nRequested ids: OK — all 3 declared requested_ids present (declaration is unsigned)\nAll 3 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "3 records across 2 roots; a third root between them ships as an extra signed_roots entry"
+    },
+    "sha256-chain" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-sha256-3: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=402)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a two-root SHA-256 chain"
+    },
+    "tampered-record" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-rec-1: TAMPERED (leaf hash mismatch: record_pb has been modified; partition=3 offset=100)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 0 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "record_pb altered after sealing"
+    },
+    "tampered-root" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-rec-1: TAMPERED (the record's signed root was rejected: :bad-signature: signature does not verify; partition=3 offset=100)\nRoot signature: FAILED\n  root tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX rejected: bad-signature — signature does not verify\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 0 skipped across 0 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 0 skipped across 0 roots\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 0 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "signed tree_size altered; the root signature no longer verifies"
+    },
+    "unsealed" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-rec-1: TAMPERED (the record's root \"\" is not among the bundle's signed roots)\nRoot signature: MISSING (bundle carries no signed roots; nothing to verify the records against)\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 0 skipped across 0 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 0 skipped across 0 roots\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 0 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a record with no inclusion proof and no root"
+    },
+    "verified" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "one record, real signed root, genesis chain"
+    }
+  }
+}
