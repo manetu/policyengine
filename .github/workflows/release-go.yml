@@ -11,7 +11,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validate-release:
@@ -156,11 +156,84 @@ jobs:
           name: mpe_${{ steps.version.outputs.version_num }}_${{ matrix.goos }}_${{ matrix.goarch }}
           path: dist/mpe_${{ steps.version.outputs.version_num }}_${{ matrix.goos }}_${{ matrix.goarch }}.*
 
+  build-fips-binaries:
+    name: Build FIPS Binaries
+    runs-on: ubuntu-latest
+    needs: validate-release
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        goos: [linux]
+        goarch: [amd64, arm64]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Get version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" == "release" ]; then
+            VERSION=${GITHUB_REF#refs/tags/}
+          else
+            VERSION=$INPUT_VERSION
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version_num=${VERSION#v}" >> $GITHUB_OUTPUT
+
+      - name: Install go-licenses
+        run: go install github.com/google/go-licenses@latest
+
+      - name: Generate NOTICES file
+        run: ./scripts/generate-notices.sh
+
+      # GOFIPS140=v1.26.0 links the Go Cryptographic Module v1.26.0 (CMVP
+      # #5581, includes ML-DSA) and makes the binary default to fips140=on.
+      - name: Build FIPS binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOFIPS140: v1.26.0
+          CGO_ENABLED: 0
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          VERSION_PKG=github.com/manetu/policyengine/cmd/mpe/version
+          mkdir -p dist
+          go build -ldflags "-X ${VERSION_PKG}.Version=${VERSION}" -o dist/mpe ./cmd/mpe
+          cp NOTICES LICENSE dist/
+
+      - name: Verify the binary reports the FIPS module
+        run: ./scripts/verify-fips-build.sh dist/mpe
+
+      - name: Create archive
+        env:
+          VERSION_NUM: ${{ steps.version.outputs.version_num }}
+        run: |
+          ARCHIVE_NAME="mpe-fips_${VERSION_NUM}_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz"
+          cd dist
+          tar -czvf "${ARCHIVE_NAME}" mpe NOTICES LICENSE
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mpe-fips_${{ steps.version.outputs.version_num }}_${{ matrix.goos }}_${{ matrix.goarch }}
+          path: dist/mpe-fips_${{ steps.version.outputs.version_num }}_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz
+
   upload-release-assets:
     name: Upload Release Assets
     runs-on: ubuntu-latest
-    needs: build-binaries
+    needs: [build-binaries, build-fips-binaries]
     if: github.event_name == 'release'
+    permissions:
+      contents: write # attach the archives to the release
     steps:
       - name: Get version
         id: version

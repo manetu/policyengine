@@ -11,9 +11,9 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev
 VERSION_PKG := github.com/manetu/policyengine/cmd/mpe/version
 LDFLAGS := -ldflags "-X $(VERSION_PKG).Version=$(VERSION)"
 
-.PHONY: lint all clean test goimports staticcheck tests sec-scan protos docker docs-lint notices-generate license-check knowledge-build knowledge-install knowledge-deploy
+.PHONY: build_fips test_fips lint all clean test goimports staticcheck tests sec-scan protos docker docs-lint notices-generate license-check knowledge-build knowledge-install knowledge-deploy
 
-all: lint test test_fips race staticcheck goimports sec-scan build docs-lint
+all: lint test test_fips build_fips race staticcheck goimports sec-scan build docs-lint
 
 build: $(OUTPUTDIR)/$(BINARY_NAME)
 
@@ -55,6 +55,16 @@ coverage: target/cover.html
 test_fips: ## Run unittests with FIPS enabled
 	@printf "\033[36m%-30s\033[0m %s\n" "### make $@"
 	@GODEBUG=fips140=only go test -cover ./...
+
+# The FIPS release variant: links the frozen Go Cryptographic Module v1.26.0
+# (CMVP #5581, includes ML-DSA) instead of the in-tree module. Only Go >= 1.27.5
+# contains the certified iteration; verify-fips-build.sh rejects a binary built
+# with an earlier one.
+build_fips: ## Build the FIPS release variant (GOFIPS140=v1.26.0) and check it
+	@printf "\033[36m%-30s\033[0m %s\n" "### make $@"
+	@mkdir -p $(OUTPUTDIR)
+	@GOFIPS140=v1.26.0 CGO_ENABLED=0 go build $(LDFLAGS) -o $(OUTPUTDIR)/$(BINARY_NAME)-fips ./cmd/mpe
+	@./scripts/verify-fips-build.sh $(OUTPUTDIR)/$(BINARY_NAME)-fips
 
 race: ## Run data race detector
 	@printf "\033[36m%-30s\033[0m %s\n" "### make $@"
