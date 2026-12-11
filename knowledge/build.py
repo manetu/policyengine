@@ -285,7 +285,7 @@ def build_goldens(embedder, pin: dict[str, Any], chunks: list[dict[str, Any]]) -
 
     The same model produced vectors.bin in the same embed stage, so run_assemble
     uses embed_model / embed_model_sha256 / embed_tokenizer_sha256 here to prove
-    the bundled model and tokenizer match.
+    the pinned model and tokenizer still match the vectors it is about to ship.
     """
     texts = GOLDEN_TEXTS + [long_golden(chunks)]
     vecs = embedder.embed_documents(texts)
@@ -593,7 +593,7 @@ def run_assemble() -> Path:
     except Exception:
         doc_commit_sha = "unknown"
 
-    from fetch_model import fetch_model
+    from fetch_model import fetch_file, file_url
 
     pin = _load_pin()
     produced = json.loads(GOLDENS_FILE.read_text())
@@ -612,13 +612,18 @@ def run_assemble() -> Path:
             "ERROR: vectors.bin and goldens.json were built with a different model "
             f"or tokenizer (model {got[0]} sha256 {got[1]}, tokenizer sha256 {got[2]}) "
             f"than the ones currently pinned (model {want[0]} sha256 {want[1]}, "
-            f"tokenizer sha256 {want[2]}). Bundling the pinned files beside them "
-            "would ship an inconsistent jar. Re-run the embed stage "
-            "(--stage embed, or make knowledge-build) and then assemble.",
+            f"tokenizer sha256 {want[2]}). The manifest records the pinned "
+            "identities and consumers fetch the model by them, so assembling "
+            "would point them at a model that did not build these vectors. "
+            "Re-run the embed stage (--stage embed, or make knowledge-build) "
+            "and then assemble.",
             file=sys.stderr,
         )
         sys.exit(1)
-    onnx_path, tok_path = fetch_model(pin["variant"])
+    # Only the tokenizer is bundled; the model is fetched by the consumer from
+    # the URL and SHA-256 the manifest records (see embed_model_url below), so
+    # assembling does not need the 274 MB file on disk.
+    tok_path = fetch_file("tokenizer.json")
 
     # Imported here, like in _make_embedder, to keep onnxruntime off the
     # import path of the stages that do not embed.
@@ -630,6 +635,12 @@ def run_assemble() -> Path:
         "mpe_version": version,
         "embed_model": pin["variant"],
         "embed_model_sha256": pin["files"][pin["variant"]]["sha256"],
+        # The model is NOT bundled: at 274 MB it dwarfed the ~2 MB of data that
+        # actually changes between releases, and it is immutable between
+        # re-pins. Consumers fetch it from here and verify it against
+        # embed_model_sha256 above, which is what actually guarantees the model
+        # matches the vectors -- adjacency inside the jar never did.
+        "embed_model_url": file_url(pin, pin["variant"]),
         "embed_tokenizer_sha256": pin["files"]["tokenizer.json"]["sha256"],
         "embed_dims": EMBED_DIMS,
         "embed_doc_prefix": EMBED_DOC_PREFIX,
@@ -652,7 +663,6 @@ def run_assemble() -> Path:
         zf.write(CHUNKS_FILE, "chunks.jsonl")
         zf.write(VECTORS_FILE, "vectors.bin")
         zf.write(LEXICAL_FILE, "lexical-index.bin")
-        zf.write(onnx_path, "model.onnx")
         zf.write(tok_path, "tokenizer.json")
         zf.write(GOLDENS_FILE, "goldens.json")
         pom_text = pom_file.read_text(encoding="utf-8").replace("${project.version}", version)

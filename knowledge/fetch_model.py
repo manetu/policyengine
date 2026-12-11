@@ -1,7 +1,9 @@
 """Download and verify the pinned ONNX model and tokenizer.
 
-The artifact build is the only thing that needs network access, and only
-when the cache is cold. Deployments consume the model from the jar.
+Network access is needed only when the cache is cold. The tokenizer ships in
+the knowledge jar; the model does not, so a deployment fetches it the same way
+this does -- from embed_model_url, checked against embed_model_sha256, both
+recorded in the jar's manifest.json.
 """
 from __future__ import annotations
 
@@ -26,6 +28,15 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def file_url(pin: dict, name: str) -> str:
+    """Download URL of the pinned file `name`.
+
+    The jar's manifest publishes this for the model, and a deployment fetches
+    the model from it, so this is the one place the URL is composed.
+    """
+    return f"{pin['base_url']}/{pin['files'][name]['path']}"
+
+
 def fetch_file(name: str, *, record: bool = False) -> Path:
     """Return a local path to the pinned file `name`, downloading if absent.
 
@@ -47,7 +58,7 @@ def fetch_file(name: str, *, record: bool = False) -> Path:
     dest = CACHE_DIR / name
 
     if not dest.exists():
-        url = f"{pin['base_url']}/{entry['path']}"
+        url = file_url(pin, name)
         print(f"Fetching {name} from {url} ...")
         part = dest.with_suffix(dest.suffix + ".part")
         try:

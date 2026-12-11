@@ -87,3 +87,42 @@ def test_max_input_chars_matches_build():
     import build
     import embed_onnx
     assert embed_onnx.MAX_INPUT_CHARS == build.EMBED_MAX_INPUT_CHARS
+
+
+# --- the model-fetch contract -------------------------------------------------
+# The model is not bundled in the jar: the manifest publishes its URL and
+# SHA-256, and iam-lite's image build fetches and verifies it against them
+# (service/scripts/fetch-embed-model.sh). These assert the pin can actually
+# produce that pair, so a malformed pin fails here rather than in a consumer's
+# Docker build.
+
+def test_model_url_is_composed_from_the_pin():
+    import json
+    from pathlib import Path
+    from fetch_model import PIN_FILE, file_url
+
+    pin = json.loads(Path(PIN_FILE).read_text())
+    url = file_url(pin, pin["variant"])
+
+    assert url.startswith("https://")
+    # The variant's own path, not another file's -- a swap here would ship a
+    # model that did not build the vectors, which the consumer would only catch
+    # at boot via the hash.
+    assert url.endswith(pin["files"][pin["variant"]]["path"])
+    assert url == f"{pin['base_url']}/{pin['files'][pin['variant']]['path']}"
+
+
+def test_every_pinned_file_has_a_sha256_and_a_url():
+    import json
+    from pathlib import Path
+    from fetch_model import PIN_FILE, file_url
+
+    pin = json.loads(Path(PIN_FILE).read_text())
+    for name, entry in pin["files"].items():
+        assert entry.get("path"), f"{name}: no path pinned"
+        # 64 hex chars; an empty hash is the --record placeholder and must never
+        # be committed, since fetch then verifies nothing.
+        sha = entry.get("sha256", "")
+        assert len(sha) == 64 and all(c in "0123456789abcdef" for c in sha), \
+            f"{name}: sha256 is not a committed 64-char hex digest"
+        assert file_url(pin, name).startswith(pin["base_url"])
