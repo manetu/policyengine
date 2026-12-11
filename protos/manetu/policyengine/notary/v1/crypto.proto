@@ -1,0 +1,27 @@
+// Copyright © Manetu, Inc.  All rights reserved
+syntax = "proto3";
+
+package manetu.policyengine.notary.v1;
+
+option go_package = "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1;notaryv1";
+
+// Signature algorithm of a SignedEnvelope signature. Informational only: a
+// verifier takes the algorithm from the pinned key's SPKI and rejects a
+// Signature whose alg disagrees with the key type. *_UNSPECIFIED is always
+// rejected. ML_DSA_87 (FIPS 204, CNSA 2.0) is the only algorithm; no classical
+// algorithm is supported. Sizes: public key 2,592 bytes, signature 4,627 bytes.
+enum SignatureAlgorithm {
+  SIGNATURE_ALGORITHM_UNSPECIFIED = 0;
+  ML_DSA_87                       = 1;
+}
+
+// Hash algorithm for leaf hashes, Merkle nodes, root ids and content digests,
+// as signed into each root. SHA_384 is the default and SHA_256 is also
+// supported; algorithms are never mixed within a chain. Key ids are always
+// SHA-384 whatever a root uses. It also labels a policy fingerprint
+// (AccessRecord.PolicyReference.fingerprint_alg), where only SHA_256 is used.
+enum HashAlgorithm {
+  HASH_ALGORITHM_UNSPECIFIED = 0;
+  SHA_384                    = 1;
+  SHA_256                    = 2;
+}

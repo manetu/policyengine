@@ -1,0 +1,26 @@
+// Copyright © Manetu, Inc.  All rights reserved
+syntax = "proto3";
+
+package manetu.policyengine.notary.v1;
+
+import "manetu/policyengine/notary/v1/crypto.proto";
+
+option go_package = "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1;notaryv1";
+
+message Signature {
+  SignatureAlgorithm alg    = 1;  // must agree with the type of the key selected by key_id
+  string             key_id = 2;  // selector; also bound inside the signed payload
+  bytes              sig    = 3;
+}
+
+// Signed data is ALWAYS carried as opaque bytes, never as a nested message, so
+// re-encoding an outer message can never disturb signed bytes.
+//
+// Signed bytes (domain-separated PAE):
+//   "MANETU-NOTARY-v1" || u64be(len payload_type) || payload_type
+//                      || u64be(len payload)      || payload
+message SignedEnvelope {
+  string              payload_type = 1;  // e.g. "application/vnd.manetu.notary.root.v1"
+  bytes               payload      = 2;  // serialized SignedRoot / SignedHead, verbatim
+  repeated Signature  signatures   = 3;
+}

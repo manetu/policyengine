@@ -7,6 +7,7 @@ syntax = "proto3";
 package manetu.policyengine.events.v1;
 
 import "google/protobuf/timestamp.proto";
+import "manetu/policyengine/notary/v1/crypto.proto";
 
 option go_package = "manetu/policyengine/events/v1;events";
 
@@ -31,6 +32,7 @@ message AccessRecord {
   message PolicyReference {
     string   mrn         = 1;  // mrn+fingerprint uniquely identify the policy document
     bytes    fingerprint = 2;
+    manetu.policyengine.notary.v1.HashAlgorithm fingerprint_alg = 3;  // algorithm of fingerprint
   }
 
   message BundleReference {
@@ -91,18 +93,4 @@ message AccessRecord {
     BypassDenyReason  deny_reason     = 10;
   }
   Duration  duration                  = 11;  // execution latency, in nanoseconds
-}
-
-message Integrity {
-  bytes  leaf_hash = 1;
-  bytes  signature = 2;
-  string key_id    = 3;
-  string sig_alg   = 4;  // "Ed25519" / "ECDSA-RFC6979"
-}
-
-// Canonical bytes = verbatim record_pb bytes from the upstream accesslog topic.
-// leaf_hash = SHA-256(record_pb).  Do NOT re-encode.
-message SignedAccessRecord {
-  bytes     record_pb = 1;  // verbatim AccessRecord bytes, untouched
-  Integrity integrity  = 2;
 }

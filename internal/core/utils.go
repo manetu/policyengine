@@ -5,6 +5,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/manetu/policyengine/pkg/core/config"
 	"github.com/manetu/policyengine/pkg/core/model"
 	events "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/events/v1"
+	notary "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
 )
 
 // safeNanos converts a time.Duration to uint64 nanoseconds safely,
@@ -37,6 +39,12 @@ func buildBundleReference(policyError *common.PolicyError, policy *model.Policy,
 	if policy != nil {
 		event.Mrn = policy.Mrn
 		event.Fingerprint = policy.Fingerprint
+		// The engine's policy fingerprints are SHA-256 digests. The algorithm is
+		// inferred from the length alone, so claim it only for a 32-byte value and
+		// leave a differently sized one unlabeled.
+		if len(policy.Fingerprint) == sha256.Size {
+			event.FingerprintAlg = notary.HashAlgorithm_SHA_256
+		}
 	}
 	policies = append(policies, event)
 

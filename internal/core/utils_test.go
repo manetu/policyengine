@@ -8,7 +8,30 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/manetu/policyengine/pkg/core/model"
+	events "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/events/v1"
+	notary "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
 )
+
+func TestBuildBundleReferenceRecordsFingerprintAlgorithm(t *testing.T) {
+	fp := make([]byte, 32)
+	br := buildBundleReference(nil, &model.Policy{Mrn: "mrn:iam:policy:p", Fingerprint: fp},
+		events.AccessRecord_BundleReference_SYSTEM, "op", events.AccessRecord_GRANT, 0)
+	require.Len(t, br.Policies, 1)
+	assert.Equal(t, fp, br.Policies[0].Fingerprint)
+	assert.Equal(t, notary.HashAlgorithm_SHA_256, br.Policies[0].FingerprintAlg)
+
+	// a value that is not a SHA-256 digest is not labeled as one
+	br = buildBundleReference(nil, &model.Policy{Mrn: "mrn:iam:policy:p", Fingerprint: []byte{1, 2, 3}},
+		events.AccessRecord_BundleReference_SYSTEM, "op", events.AccessRecord_GRANT, 0)
+	assert.Equal(t, notary.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED, br.Policies[0].FingerprintAlg)
+
+	// no policy, no fingerprint: the algorithm is left unspecified rather than claimed
+	br = buildBundleReference(nil, nil, events.AccessRecord_BundleReference_SYSTEM, "op", events.AccessRecord_DENY, 0)
+	assert.Equal(t, notary.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED, br.Policies[0].FingerprintAlg)
+}
 
 func TestToStringSlice(t *testing.T) {
 	tests := []struct {
