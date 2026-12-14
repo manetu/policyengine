@@ -66,7 +66,7 @@ func TestGenericServer_CreateServer(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err := server.Stop(ctx)
+	err := stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -132,7 +132,7 @@ func TestGenericServer_Decision_Allow(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -175,7 +175,7 @@ func TestGenericServer_Decision_Deny(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -198,7 +198,7 @@ func TestGenericServer_Decision_InvalidJSON(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -219,7 +219,7 @@ func TestGenericServer_SwaggerUI(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -241,7 +241,7 @@ func TestGenericServer_OpenAPI(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -254,7 +254,7 @@ func TestGenericServer_Stop(t *testing.T) {
 	// Stop the server
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err := server.Stop(ctx)
+	err := stopServer(ctx, server)
 	assert.NoError(t, err)
 
 	// Verify server is stopped by trying to connect
@@ -302,7 +302,7 @@ func TestGenericServer_Decision_ProbeTrue(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -345,7 +345,7 @@ func TestGenericServer_Decision_ProbeFalse(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -388,7 +388,7 @@ func TestGenericServer_Decision_ProbeDefault(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
 }
 
@@ -431,6 +431,14 @@ func TestGenericServer_Decision_ProbeDeny(t *testing.T) {
 	// Cleanup
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = server.Stop(ctx)
+	err = stopServer(ctx, server)
 	assert.NoError(t, err)
+}
+
+// stopServer stops the server after dropping the default client's pooled
+// connections. Otherwise an idle or never-used keep-alive connection can make
+// Shutdown wait out net/http's 5s StateNew grace period and hit the ctx deadline.
+func stopServer(ctx context.Context, server decisionpoint.Server) error {
+	http.DefaultClient.CloseIdleConnections()
+	return server.Stop(ctx)
 }
