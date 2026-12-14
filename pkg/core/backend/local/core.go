@@ -377,7 +377,7 @@ func (b *Backend) GetOperation(ctx context.Context, mrn string) (*model.PolicyRe
 
 				policyModel, perr := b.getPolicy(policy.IDSpec.ID)
 				if perr != nil {
-					return nil, common.NewError(events.AccessRecord_BundleReference_UNKNOWN_ERROR, err.Error())
+					return nil, common.NewError(events.AccessRecord_BundleReference_UNKNOWN_ERROR, perr.Error())
 				}
 
 				return &model.PolicyReference{

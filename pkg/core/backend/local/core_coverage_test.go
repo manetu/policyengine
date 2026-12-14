@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/manetu/policyengine/pkg/common"
 	"github.com/manetu/policyengine/pkg/core/opa"
 	"github.com/manetu/policyengine/pkg/policydomain"
 	"github.com/manetu/policyengine/pkg/policydomain/registry"
@@ -142,4 +143,24 @@ func TestNewBackendCompileFailure(t *testing.T) {
 	svc, err := NewFactory(reg).NewBackend(opa.NewCompiler())
 	assert.Error(t, err)
 	assert.Nil(t, svc)
+}
+
+// An operation whose policy resolves but has no compiled AST must surface the
+// getPolicy error rather than dereference the (nil) resolver error.
+func TestGetOperationUncompiledPolicyDoesNotPanic(t *testing.T) {
+	m := uncompiledModel("d")
+	m.Operations = []policydomain.Operation{{
+		IDSpec:    policydomain.IDSpec{ID: "mrn:op:uncompiled"},
+		Selectors: []*regexp.Regexp{regexp.MustCompile(`^uncompiled:.*$`)},
+		Policy:    "mrn:iam:policy:p",
+	}}
+	be := uncompiledBackend(t, m)
+
+	var perr *common.PolicyError
+	require.NotPanics(t, func() {
+		_, perr = be.GetOperation(context.Background(), "uncompiled:x")
+	})
+	require.NotNil(t, perr)
+	assert.Equal(t, events.AccessRecord_BundleReference_UNKNOWN_ERROR, perr.ReasonCode)
+	assert.Contains(t, perr.Error(), "no compiled AST")
 }
