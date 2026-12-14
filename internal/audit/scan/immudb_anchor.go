@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 
 	notaryv1 "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
@@ -120,24 +119,25 @@ func (c *ImmudbClient) immudbAnchor(ctx context.Context, root EnumeratedRoot) (*
 	// The key immudb reports beside its signature is advisory only (never a
 	// trust root); an undecodable one is simply left out.
 	statePub, _ := base64.StdEncoding.DecodeString(entry.VerifiableTx.Signature.PublicKey)
-	if fields.TxID < 0 || fields.BlTxID < 0 || fields.Nentries < 0 || fields.Nentries > math.MaxUint32 || fields.Version < 0 || fields.Version > math.MaxInt32 {
-		return nil, newProofFailure("immudb tx header has an out-of-range field")
-	}
+	// The header fields are range-checked by verify.ComputeImmudbALH above:
+	// tx_id and bl_tx_id must be non-negative, version is 0 or 1, and nentries
+	// must fit the uint16 (v0) / uint32 (v1) it is encoded as. The narrowing
+	// conversions below rely on that.
 	// The database is carried in "database": immudb's wire response never echoes
 	// a database name beside the state signature.
 	return &notaryv1.ImmudbAnchor{
-		TxId:           uint64(fields.TxID), // #nosec G115 -- non-negative, checked above
+		TxId:           uint64(fields.TxID), // #nosec G115 -- non-negative, checked by ComputeImmudbALH
 		Database:       c.Database,
 		InclusionProof: proof,
 		TxHash:         alh,
-		TxNentries:     uint32(fields.Nentries), // #nosec G115 -- bounded above
+		TxNentries:     uint32(fields.Nentries), // #nosec G115 -- bounded by ComputeImmudbALH
 		TxEh:           fields.EH,
 		StateSignature: stateSig,
 		StatePubkey:    statePub,
 		EntryHash:      entryHash,
 		TxTs:           fields.TS,
-		TxVersion:      int32(fields.Version), // #nosec G115 -- bounded above
-		TxBlTxId:       uint64(fields.BlTxID), // #nosec G115 -- non-negative, checked above
+		TxVersion:      int32(fields.Version), // #nosec G115 -- bounded by ComputeImmudbALH
+		TxBlTxId:       uint64(fields.BlTxID), // #nosec G115 -- non-negative, checked by ComputeImmudbALH
 		TxBlRoot:       fields.BlRoot,
 		TxPrevAlh:      fields.PrevALH,
 	}, nil
