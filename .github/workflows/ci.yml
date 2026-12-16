@@ -552,7 +552,7 @@ jobs:
         run: go mod download
 
       - name: Install go-licenses
-        run: go install github.com/google/go-licenses@v2.0.1
+        run: go install github.com/google/go-licenses@v1.6.0
 
       - name: Check for incompatible licenses
         run: |

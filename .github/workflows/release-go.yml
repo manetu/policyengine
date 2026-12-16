@@ -107,7 +107,7 @@ jobs:
           echo "version_num=$VERSION_NUM" >> $GITHUB_OUTPUT
 
       - name: Install go-licenses
-        run: go install github.com/google/go-licenses@v2.0.1
+        run: go install github.com/google/go-licenses@v1.6.0
 
       - name: Generate NOTICES file
         run: ./scripts/generate-notices.sh
@@ -190,7 +190,7 @@ jobs:
           echo "version_num=${VERSION#v}" >> $GITHUB_OUTPUT
 
       - name: Install go-licenses
-        run: go install github.com/google/go-licenses@v2.0.1
+        run: go install github.com/google/go-licenses@v1.6.0
 
       - name: Generate NOTICES file
         run: ./scripts/generate-notices.sh
