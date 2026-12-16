@@ -36,7 +36,7 @@ jobs:
       - name: Install OPA
         uses: open-policy-agent/setup-opa@950f159a49aa91f9323f36f1de81c7f6b5de9576 # v2.3.0
         with:
-          version: latest
+          version: 1.15.1
 
       - name: Download dependencies
         run: go mod download
@@ -111,7 +111,7 @@ jobs:
       - name: Install OPA
         uses: open-policy-agent/setup-opa@950f159a49aa91f9323f36f1de81c7f6b5de9576 # v2.3.0
         with:
-          version: latest
+          version: 1.15.1
 
       - name: Download dependencies
         run: go mod download
@@ -143,7 +143,7 @@ jobs:
       - name: Install OPA
         uses: open-policy-agent/setup-opa@950f159a49aa91f9323f36f1de81c7f6b5de9576 # v2.3.0
         with:
-          version: latest
+          version: 1.15.1
 
       - name: Download dependencies
         run: go mod download
@@ -219,7 +219,7 @@ jobs:
       - name: Install OPA
         uses: open-policy-agent/setup-opa@950f159a49aa91f9323f36f1de81c7f6b5de9576 # v2.3.0
         with:
-          version: latest
+          version: 1.15.1
 
       - name: Download dependencies
         run: go mod download
@@ -552,7 +552,7 @@ jobs:
         run: go mod download
 
       - name: Install go-licenses
-        run: go install github.com/google/go-licenses@latest
+        run: go install github.com/google/go-licenses@v2.0.1
 
       - name: Check for incompatible licenses
         run: |

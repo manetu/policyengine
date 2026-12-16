@@ -126,7 +126,7 @@ func baseArgs(t *testing.T, dir string) []string {
 		"--from-ts", "0",
 		"--to-ts", "1796100000000",
 		"--notary-public-key", validNotaryKeyPath(t, dir),
-		"--notary-url", "https://notary.example.internal",
+		"--notary-url", "https://notary.example.com",
 	}
 }
 
@@ -591,7 +591,7 @@ func notaryArgs(t *testing.T, dir, url string, extra ...string) []string {
 
 func TestRun_PlainHTTPNotaryURLWithoutAllowFlagExitsThree(t *testing.T) {
 	t.Parallel()
-	code, _, stderr := runCmd(t, notaryArgs(t, t.TempDir(), "http://notary.example.internal"))
+	code, _, stderr := runCmd(t, notaryArgs(t, t.TempDir(), "http://notary.example.com"))
 	require.Equal(t, 3, code)
 	require.Contains(t, stderr, "plain HTTP")
 	// The error must name the flag the user can pass, not a Go field.
@@ -604,7 +604,7 @@ func TestBuildConfig_PlainHTTPNotaryURLWithAllowFlagWarns(t *testing.T) {
 	var captured *cli.Command
 	cmd := &cli.Command{Name: "completeness", Flags: freshFlags(),
 		Action: func(_ context.Context, c *cli.Command) error { captured = c; return nil }}
-	args := notaryArgs(t, t.TempDir(), "http://notary.example.internal", "--notary-allow-insecure",
+	args := notaryArgs(t, t.TempDir(), "http://notary.example.com", "--notary-allow-insecure",
 		"--anchor-type", "s3", "--s3-bucket", "b", "--s3-region", "us-east-1", "--s3-access-key-id", "a", "--s3-secret-access-key", "s")
 	require.NoError(t, cmd.Run(context.Background(), append([]string{"completeness"}, args...)))
 	built, err := buildConfig(context.Background(), captured)
@@ -616,7 +616,7 @@ func TestBuildConfig_PlainHTTPNotaryURLWithAllowFlagWarns(t *testing.T) {
 func TestRun_BadNotaryCACertPathExitsThree(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	code, _, stderr := runCmd(t, notaryArgs(t, dir, "https://notary.example.internal",
+	code, _, stderr := runCmd(t, notaryArgs(t, dir, "https://notary.example.com",
 		"--notary-ca-cert", filepath.Join(dir, "missing.pem")))
 	require.Equal(t, 3, code)
 	require.Contains(t, stderr, "--notary-ca-cert")

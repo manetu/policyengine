@@ -28,7 +28,7 @@ import (
 // body truncated mid-stream, which still returns HTTP 200) is caught by the
 // scan reconciling returned rows against the requested ids.
 type NotaryClient struct {
-	BaseURL    string // e.g. "https://notary.example.internal"
+	BaseURL    string // e.g. "https://notary.example.com"
 	HTTPClient *http.Client
 	// AuthHeader, when non-empty, is set verbatim on every request (e.g.
 	// "Bearer <token>" or "Basic <creds>"): the deployment's ordinary API

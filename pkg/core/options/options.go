@@ -15,7 +15,7 @@
 //
 //	pe, err := core.NewPolicyEngine(
 //	    options.WithBackend(local.NewFactory(registry)),
-//	    options.WithAccessLog(queue.NewFactory()),
+//	    options.WithAccessLog(kafka.NewFactory()),
 //	    options.WithCompilerOptions(opa.WithRegoVersion(ast.RegoV1)),
 //	)
 //
