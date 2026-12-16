@@ -12,7 +12,8 @@
     "*.min.css"
   ],
   "ignoreRegExpList": [
-    "\\b[A-Za-z0-9_-]{40,}\\b"
+    "\\btN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX\\b",
+    "\\bBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2\\b"
   ],
   "words": [
     "Manetu",
