@@ -264,6 +264,12 @@ line before `RESULT:`: the signatures check out against the pinned key, but noth
 the root to an anchor, so whoever holds the notary signing key could have produced a self-consistent
 bundle. For an immudb anchor, pass `--immudb-public-key` and `--require-anchor immudb` to close that gap; for an S3 anchor, run `mpe audit completeness`.
 
+:::warning
+Exit code `0` does not mean the bundle is anchored. A script that checks only the exit code will treat an
+unanchored bundle as verified. Either pass `--require-anchor immudb` (with `--immudb-public-key`) so a missing anchor
+fails, or also check for the `Anchoring: NOT ANCHORED` line.
+:::
+
 #### Output Lines
 
 The happy-path example above is not the only shape of output. The complete set of lines `audit
