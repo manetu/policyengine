@@ -145,7 +145,7 @@ var Flags = []cli.Flag{
 	},
 	&cli.StringFlag{
 		Name:  "notary-url",
-		Usage: "Base URL of the deployment's read-only notary endpoints, e.g. https://notary.example.internal (required)",
+		Usage: "Base URL of the deployment's read-only notary endpoints, e.g. https://notary.example.com (required)",
 	},
 	&cli.StringFlag{
 		Name:  "notary-ca-cert",

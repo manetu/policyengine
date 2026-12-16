@@ -23,7 +23,7 @@ func s3Args(t *testing.T, dir string, extra ...string) []string {
 	args := []string{
 		"--partitions", "0",
 		"--notary-public-key", validNotaryKeyPath(t, dir),
-		"--notary-url", "https://notary.example.internal",
+		"--notary-url", "https://notary.example.com",
 		"--anchor-type", "s3", "--s3-bucket", "b", "--s3-region", "us-east-1",
 		"--s3-access-key-id", "k", "--s3-secret-access-key", "s",
 	}
@@ -48,7 +48,7 @@ func writeCheckpoint(t *testing.T, path string, from, to int64) {
 	t.Helper()
 	ck, err := scan.NewCheckpoint(scan.CheckpointOptions{Path: path})
 	require.NoError(t, err)
-	notary, err := scan.NewNotaryClient(scan.NotaryConfig{BaseURL: "https://notary.example.internal"})
+	notary, err := scan.NewNotaryClient(scan.NotaryConfig{BaseURL: "https://notary.example.com"})
 	require.NoError(t, err)
 	pub, _ := genKeyPair(t)
 	keys, err := auditverify.NewKeyring(pub)

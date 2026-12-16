@@ -466,7 +466,7 @@ mixed-up invocation cannot silently scan a different target than intended.
 | Option | Alias | Description | Required |
 |--------|-------|-------------|----------|
 | `--tls-groups` | | TLS key-exchange groups offered to the S3, immudb and notary endpoints. `cnsa` pins the CNSA 2.0 hybrid `SecP384r1MLKEM1024` only (the handshake fails rather than falling back); `default` keeps the Go default (hybrid `X25519MLKEM768` first); or a comma-separated list of group names (`SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`, `x25519`, `secp256r1`, `secp384r1`, `secp521r1`). Unknown names are rejected. The server must support the chosen group | No |
-| `--notary-url` | | Base URL of the deployment's notary proxy endpoints, e.g. `https://notary.example.internal` | Yes |
+| `--notary-url` | | Base URL of the deployment's notary proxy endpoints, e.g. `https://notary.example.com` | Yes |
 | `--notary-ca-cert` | | PEM CA bundle to pin TLS trust for the notary proxy; empty uses the system trust store | No |
 | `--notary-allow-insecure` | | Allow a plaintext `http://` `--notary-url` (development only). Without it an `http://` URL is a config error (exit 3), because `--notary-auth-header` would be sent in cleartext; with it a warning is printed | No |
 | `--notary-auth-header` | | Authorization header value sent on every notary-proxy request, e.g. `Bearer <token>`. Prefer `$MPE_NOTARY_AUTH_HEADER` (see [Passing secrets](#passing-secrets)) | No |
@@ -654,7 +654,7 @@ mpe audit completeness --last 24h \
   --notary-public-key notary-public-key.pem \
   --anchor-type s3 --s3-bucket example-anchor-bucket --s3-region us-east-1 \
   --s3-access-key-id "$AWS_ACCESS_KEY_ID" \
-  --notary-url https://notary.example.internal
+  --notary-url https://notary.example.com
 ```
 
 #### Scan One Partition Against S3
@@ -666,7 +666,7 @@ mpe audit completeness \
   --notary-public-key notary-public-key.pem \
   --anchor-type s3 --s3-bucket example-anchor-bucket --s3-region us-east-1 \
   --s3-access-key-id "$AWS_ACCESS_KEY_ID" \
-  --notary-url https://notary.example.internal
+  --notary-url https://notary.example.com
 ```
 
 #### Scan Several Partitions Against immudb, With a Bearer Token
@@ -678,7 +678,7 @@ mpe audit completeness \
   --anchor-type immudb --immudb-host immudb.example.com --immudb-port 8080 \
   --immudb-database defaultdb --immudb-username notary --immudb-password-file /run/secrets/immudb-password \
   --immudb-ca-cert immudb-ca.pem --immudb-public-key immudb-public-key.pem \
-  --notary-url https://notary.example.internal --notary-auth-header-file /run/secrets/notary-token   # file holds: Bearer <token>
+  --notary-url https://notary.example.com --notary-auth-header-file /run/secrets/notary-token   # file holds: Bearer <token>
 ```
 
 #### Checkpoint a Long Scan and Resume It
@@ -687,7 +687,7 @@ mpe audit completeness \
 export MPE_S3_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY"
 common=(--notary-public-key notary-public-key.pem
   --anchor-type s3 --s3-bucket example-anchor-bucket --s3-region us-east-1
-  --s3-access-key-id "$AWS_ACCESS_KEY_ID" --notary-url https://notary.example.internal)
+  --s3-access-key-id "$AWS_ACCESS_KEY_ID" --notary-url https://notary.example.com)
 
 mpe audit completeness --from-ts 2025-01-01 --to-ts 2025-01-02 "${common[@]}" \
   --checkpoint day.ckpt --findings-out run1.ndjson

@@ -316,7 +316,7 @@ func scanPartitions(ctx context.Context, cfg Config) (Result, error) {
 		if int64(pi) < maxPartCount {
 			col.add(Finding{
 				Kind: KindPartitionCoverage, Partition: pi,
-				Detail: fmt.Sprintf("partition %d has zero roots in-window and no anchor-head at all, while partition_count=%d is attested by other roots in this scan -- whole-partition drop (or a partition added so recently it has not yet sealed its first root; see the documented partition_count staleness bound)", pi, maxPartCount),
+				Detail: fmt.Sprintf("partition %d has zero roots in-window and no anchor-head at all, while partition_count=%d is attested by other roots in this scan: whole-partition drop (or a partition added so recently it has not yet sealed its first root; see the documented partition_count staleness bound)", pi, maxPartCount),
 			})
 			continue
 		}
@@ -341,7 +341,7 @@ func scanPartitions(ctx context.Context, cfg Config) (Result, error) {
 		if int64(pi) < int64(probedCount) {
 			col.add(Finding{
 				Kind: KindPartitionCoverage, Partition: pi,
-				Detail: fmt.Sprintf("partition %d has zero roots in-window and no anchor-head at all, while partition 0's verified head attests partition_count=%d -- whole-partition drop (or a partition added so recently it has not yet sealed its first root; see the documented partition_count staleness bound)", pi, probedCount),
+				Detail: fmt.Sprintf("partition %d has zero roots in-window and no anchor-head at all, while partition 0's verified head attests partition_count=%d: whole-partition drop (or a partition added so recently it has not yet sealed its first root; see the documented partition_count staleness bound)", pi, probedCount),
 			})
 			continue
 		}
