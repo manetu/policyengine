@@ -60,6 +60,10 @@ mpe serve -b my-domain.yml --port 9000
 mpe audit bundle verify -k notary-public-key.pem bundle.mpeb
 ```
 
+:::warning
+Exit code `0` here means the signatures check out against the pinned key, **not** that the bundle is independently anchored. Without a verified anchor the command prints `Anchoring: NOT ANCHORED` before `RESULT: OK`, and whoever holds the notary signing key could have produced a self-consistent bundle. Scripts that gate only on the exit code should add `--immudb-public-key` and `--require-anchor immudb`, and `--require-chain`. See [`mpe audit`](audit.md#audit-bundle-verify).
+:::
+
 ## Environment Variables
 
 | Variable | Description | Default |
