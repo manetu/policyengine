@@ -103,6 +103,7 @@ type leafVec struct {
 	Offset      string `json:"offset"`
 	Index       string `json:"index"`
 	NotaryTs    string `json:"notary_ts"`
+	ID          string `json:"id"` // the record id, UTF-8; bound into the leaf as u32be(len) || id
 	RecordPB    string `json:"record_pb_hex"`
 	LeafHash    string `json:"leaf_hash_hex"`
 	PreimageHex string `json:"preimage_hex"`
@@ -404,15 +405,17 @@ func genPositionedLeaf() []leafVec {
 		{0, 0, 0, 0, "rec-a", "x"},
 		{2, 10, 1, 1_900_000_000_000, "rec-b", "x"},
 		{4294967295, math.MaxInt64, math.MaxUint64, -1, "rec-c", "edge"},
+		{1, 5, 2, 1_900_000_000_000, "", "empty-id"},                        // a zero-length id still carries its u32 length prefix
+		{1, 6, 3, 1_900_000_000_000, "rec-\u00e9\u4e16-\U0001F512", "utf8"}, // multi-byte UTF-8: the prefix counts bytes, not runes
 	}
 	var out []leafVec
 	for _, a := range bothAlgs {
 		for _, k := range cases {
 			rec := evidencetest.RecordPB(k.id, k.tag)
 			lh := gSum(a, rec)
-			pre := cat(u32(k.p), i64(k.o), u64(k.idx), i64(k.ts), lh)
+			pre := cat(u32(k.p), i64(k.o), u64(k.idx), i64(k.ts), lh, u32(uint32(len(k.id))), []byte(k.id)) // #nosec G115 -- short test id
 			out = append(out, leafVec{
-				HashAlg: gAlgName(a), Partition: k.p, Offset: dec(k.o), Index: decu(k.idx), NotaryTs: dec(k.ts),
+				HashAlg: gAlgName(a), Partition: k.p, Offset: dec(k.o), Index: decu(k.idx), NotaryTs: dec(k.ts), ID: k.id,
 				RecordPB: hx(rec), LeafHash: hx(lh), PreimageHex: hx(pre), Positioned: hx(gSum(a, pre)),
 			})
 		}
@@ -568,7 +571,7 @@ func fixtureRoot(a notaryv1.HashAlgorithm, keyID string) *notaryv1.SignedRoot {
 	from, to := uint64(10), uint64(14)
 	_, id := gRootID(a, "batch", 2, from, to)
 	return &notaryv1.SignedRoot{
-		FormatVersion: 1, HashAlg: a, KeyId: keyID, RootId: id,
+		FormatVersion: 2, HashAlg: a, KeyId: keyID, RootId: id,
 		RootHash: gSum(a, []byte("root-hash-fixture")), TreeSize: 3, Partition: 2, PartitionCount: 4,
 		FromSeq: from, ToSeq: to, NotaryTsFrom: 1_899_999_999_000, NotaryTsTo: 1_900_000_000_000,
 		Retention: &notaryv1.RetentionPolicy{Mode: notaryv1.RetentionPolicy_RETAIN_ALL},
@@ -579,7 +582,7 @@ func fixtureHeartbeat(a notaryv1.HashAlgorithm, keyID string) *notaryv1.SignedRo
 	_, id := gRootID(a, "heartbeat", 7, sentinelSeq, sentinelSeq)
 	_, h := gHeartbeatRootHash(a, 7, -1)
 	return &notaryv1.SignedRoot{
-		FormatVersion: 1, HashAlg: a, KeyId: keyID, RootId: id, RootHash: h, TreeSize: 0,
+		FormatVersion: 2, HashAlg: a, KeyId: keyID, RootId: id, RootHash: h, TreeSize: 0,
 		Partition: 7, PartitionCount: 8, FromSeq: sentinelSeq, ToSeq: sentinelSeq,
 		NotaryTsFrom: 1_900_000_000_000, NotaryTsTo: 1_900_000_000_000,
 		Retention: &notaryv1.RetentionPolicy{Mode: notaryv1.RetentionPolicy_RELATIVE, Duration: "P6M"},
@@ -589,7 +592,7 @@ func fixtureHeartbeat(a notaryv1.HashAlgorithm, keyID string) *notaryv1.SignedRo
 func fixtureHead(a notaryv1.HashAlgorithm, keyID string) *notaryv1.SignedHead {
 	r := fixtureRoot(a, keyID)
 	return &notaryv1.SignedHead{
-		FormatVersion: 1, HashAlg: a, KeyId: keyID, Partition: r.Partition, RootId: r.RootId,
+		FormatVersion: 2, HashAlg: a, KeyId: keyID, Partition: r.Partition, RootId: r.RootId,
 		RootHash: r.RootHash, ToSeq: r.ToSeq, NotaryTsTo: r.NotaryTsTo, HeadTs: r.NotaryTsTo + 60_000,
 	}
 }
@@ -681,10 +684,14 @@ func genEnvelopes() signedEnvelopes {
 		mutHead(func(h *notaryv1.SignedHead) { h.HashAlg = 0 }), nil, reject("unsupported-hash-alg"))
 	add("reject-root-format-version-0", "signed root with format_version 0", onlyA, nil,
 		mutRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 0 }), nil, reject("unknown-format-version"))
-	add("reject-root-format-version-2", "signed root with format_version 2", onlyA, nil,
-		mutRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 2 }), nil, reject("unknown-format-version"))
-	add("reject-head-format-version-2", "signed head with format_version 2", onlyA, nil,
-		mutHead(func(h *notaryv1.SignedHead) { h.FormatVersion = 2 }), nil, reject("unknown-format-version"))
+	add("reject-root-format-version-1", "signed root with format_version 1 (the leaf layout without the record id)", onlyA, nil,
+		mutRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 1 }), nil, reject("unknown-format-version"))
+	add("reject-head-format-version-1", "signed head with format_version 1", onlyA, nil,
+		mutHead(func(h *notaryv1.SignedHead) { h.FormatVersion = 1 }), nil, reject("unknown-format-version"))
+	add("reject-root-format-version-3", "signed root with format_version 3", onlyA, nil,
+		mutRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 3 }), nil, reject("unknown-format-version"))
+	add("reject-head-format-version-3", "signed head with format_version 3", onlyA, nil,
+		mutHead(func(h *notaryv1.SignedHead) { h.FormatVersion = 3 }), nil, reject("unknown-format-version"))
 
 	// domain separation
 	other := "application/vnd.manetu.notary.other.v1"
@@ -1130,7 +1137,7 @@ func TestSpecVectorsPrimitives(t *testing.T) {
 	for _, c := range v.PositionedLeaf {
 		alg := parseAlg(t, c.HashAlg)
 		assert.Equal(t, c.LeafHash, hx(leafHash(t, alg, unhex(t, c.RecordPB))))
-		got, err := PositionedLeafHash(alg, c.Partition, parseI64(t, c.Offset), parseU64(t, c.Index), parseI64(t, c.NotaryTs), unhex(t, c.LeafHash))
+		got, err := PositionedLeafHash(alg, c.Partition, parseI64(t, c.Offset), parseU64(t, c.Index), parseI64(t, c.NotaryTs), unhex(t, c.LeafHash), c.ID)
 		require.NoError(t, err)
 		assert.Equal(t, c.Positioned, hx(got))
 	}

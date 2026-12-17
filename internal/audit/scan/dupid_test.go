@@ -19,8 +19,10 @@ import (
 	notaryv1 "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
 )
 
-// Ids are advisory and not part of the positioned leaf hash, so the scan must
-// verify every leaf by leaf_index, never collapse leaves that share an id.
+// The record id IS part of the positioned leaf hash (format_version 2), so an id
+// edited after sealing breaks the signed root (batch-density). A producer can
+// still genuinely seal one id at several positions, and the scan must verify
+// every leaf by leaf_index, never collapse leaves that share an id.
 //
 // Two different situations share the id, and they are kept apart:
 //
@@ -37,9 +39,9 @@ import (
 // Two leaves share an id with different hashes; the stored row (served for the
 // id) matches only one of them.
 func TestScanDuplicateIDDivergentHashesIsFinding(t *testing.T) {
-	kp, anchor, ns := setupClean(t)
+	// leaves 1 and 2 are sealed under one id; their content hashes differ
+	kp, anchor, ns := setupCleanLabeledAlg(t, notaryv1.HashAlgorithm_SHA_384, map[int]string{1: idFor(0, 2)})
 	ls := ns.leaves["root-0"]
-	ls[1].ID = ls[2].ID // leaves 1 and 2 now share an id; hashes differ
 	result := scanForExistence(t, kp, anchor, ns)
 	assert.Equal(t, 2, result.ExitCode)
 	require.Len(t, result.Findings, 1, "findings: %+v", result.Findings)
@@ -55,9 +57,8 @@ func TestScanDuplicateIDDivergentHashesIsFinding(t *testing.T) {
 
 // The anomaly is a finding even when the notary serves no row for the id at all.
 func TestScanDuplicateIDDivergentHashesIsFindingEvenWhenTheRowIsOmitted(t *testing.T) {
-	kp, anchor, ns := setupClean(t)
+	kp, anchor, ns := setupCleanLabeledAlg(t, notaryv1.HashAlgorithm_SHA_384, map[int]string{1: idFor(0, 2)})
 	ls := ns.leaves["root-0"]
-	ls[1].ID = ls[2].ID
 	ns.omit[ls[2].ID] = true
 	result := scanForExistence(t, kp, anchor, ns)
 	assert.Equal(t, 2, result.ExitCode)
@@ -70,14 +71,14 @@ func TestScanDuplicateIDDivergentHashesIsFindingEvenWhenTheRowIsOmitted(t *testi
 	assert.Equal(t, 1, divergent, "findings: %+v", result.Findings)
 }
 
-// Scenario 1: record R (leaf 0) is deleted from the record store and its leaf-list id
-// rewritten to R' (leaf 2). The Merkle recompute still matches; the old
-// by-id check compared R' with itself and passed.
+// Scenario 1: record R (leaf 0) is deleted from the record store and the leaf is
+// sealed under R' (leaf 2)'s id. The Merkle recompute matches (the root was signed
+// over that label); the old by-id check compared R' with itself and passed.
+// (An id rewritten AFTER sealing does not get this far: see
+// TestScanRelabelledLeafAfterSealingIsBatchDensity.)
 func TestScanDeletedRecordWithIDRewrittenToLaterRecord(t *testing.T) {
-	kp, anchor, ns := setupClean(t)
-	ls := ns.leaves["root-0"]
-	deleted := ls[0].ID
-	ls[0].ID = ls[2].ID
+	kp, anchor, ns := setupCleanLabeledAlg(t, notaryv1.HashAlgorithm_SHA_384, map[int]string{0: idFor(0, 2)})
+	deleted := idFor(0, 0)
 	delete(ns.existence, deleted) // R is gone from the record store; nothing serves its bytes
 	result := scanForExistence(t, kp, anchor, ns)
 	assert.Equal(t, 2, result.ExitCode)
@@ -102,7 +103,7 @@ func dupSetup(t *testing.T, alg notaryv1.HashAlgorithm) (testKeyPair, *fakeAncho
 			id = idFor(0, 1)
 		}
 		hash := kp.digest(recordPBFor(id))
-		ph, err := verify.PositionedLeafHash(alg, 0, int64(i), uint64(i), 1000, hash)
+		ph, err := verify.PositionedLeafHash(alg, 0, int64(i), uint64(i), 1000, hash, id)
 		require.NoError(t, err)
 		positioned[i] = ph
 		leaves[i] = LeafRow{ID: id, Seq: int64(i), LeafIndex: int64(i), LeafHashB64: auditcore.B64URLEncode(hash)}
@@ -165,10 +166,8 @@ func TestScanRepeatedExistenceRowIsDistinctFromDuplicateLeaves(t *testing.T) {
 func TestCounterExampleForDivergentDuplicateIDCarriesBothLeaves(t *testing.T) {
 	for _, alg := range hashAlgs {
 		t.Run(alg.String(), func(t *testing.T) {
-			kp, anchor, ns := setupCleanAlg(t, alg)
-			ids := useRealRootIDs(t, kp, anchor, ns)
-			ls := ns.leaves[ids[0]]
-			ls[1].ID = ls[2].ID
+			kp, anchor, ns := setupCleanLabeledAlg(t, alg, map[int]string{1: idFor(0, 2)})
+			useRealRootIDs(t, kp, anchor, ns)
 			result := scanForExistence(t, kp, anchor, ns)
 			require.NotNil(t, result.Pinpointed)
 			finding := *result.Pinpointed
@@ -201,6 +200,23 @@ func TestCounterExampleForDivergentDuplicateIDCarriesBothLeaves(t *testing.T) {
 			assert.True(t, vr.RootSigOK)
 			assert.Equal(t, verify.StatusTampered, vr.Records[0].Status, "%+v", vr.Records[0])
 			assert.Equal(t, verify.StatusVerified, vr.Records[1].Status, "%+v", vr.Records[1])
+		})
+	}
+}
+
+// The id is bound into the signed leaf: relabelling a served leaf after the root
+// was sealed (the delete-and-rewrite-the-id attack) no longer needs the record-store
+// cross-check to be noticed. The recomputed batch root stops matching the anchored
+// one, and nothing is trusted past that.
+func TestScanRelabelledLeafAfterSealingIsBatchDensity(t *testing.T) {
+	for _, alg := range hashAlgs {
+		t.Run(alg.String(), func(t *testing.T) {
+			kp, anchor, ns := setupCleanAlg(t, alg)
+			ns.leaves["root-0"][0].ID = idFor(0, 2) // rewrite R's id to R''s, as in the scenario above
+			result := scanForExistence(t, kp, anchor, ns)
+			assert.Equal(t, 2, result.ExitCode)
+			require.Len(t, result.Findings, 1, "findings: %+v", result.Findings)
+			assert.Equal(t, KindBatchDensity, result.Findings[0].Kind)
 		})
 	}
 }

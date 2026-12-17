@@ -151,7 +151,7 @@ func TestSignedHeadFlawsAreAnchorHeadFindings(t *testing.T) {
 			return kp.signHeadRaw(tipHead(kp, a, func(h *notaryv1.SignedHead) { h.HashAlg = notaryv1.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED }))
 		}, "unsupported-hash-alg"},
 		"unknown format_version": {func(kp, _ testKeyPair, a *fakeAnchorClient) []byte {
-			return kp.n.SignHead(tipHead(kp, a, func(h *notaryv1.SignedHead) { h.FormatVersion = 2 }))
+			return kp.n.SignHead(tipHead(kp, a, func(h *notaryv1.SignedHead) { h.FormatVersion = 3 }))
 		}, "unknown-format-version"},
 		"future-dated head_ts": {func(kp, _ testKeyPair, a *fakeAnchorClient) []byte {
 			return kp.n.SignHead(tipHead(kp, a, func(h *notaryv1.SignedHead) { h.HeadTs = 4000 + 6*60_000 + 60_000 })) // > now + 5 min; now is 4000+60s

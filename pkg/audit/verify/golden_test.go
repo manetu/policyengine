@@ -63,6 +63,7 @@ type goldenVectorFile struct {
 		Offset      int64  `json:"offset"`
 		Index       uint64 `json:"index"`
 		NotaryTs    int64  `json:"notary_ts"`
+		ID          string `json:"id"`
 		ContentHash string `json:"content_hash_b64"`
 		PreimageHex string `json:"preimage_hex"`
 		LeafHash    string `json:"leaf_hash_b64"`
@@ -199,7 +200,7 @@ func TestBackendGoldenPrimitiveVectors(t *testing.T) {
 		require.NotEmpty(t, v.PositionedLeaf)
 		for _, c := range v.PositionedLeaf {
 			alg := goldenAlg(t, c.HashAlg)
-			got, err := PositionedLeafHash(alg, c.Partition, c.Offset, c.Index, c.NotaryTs, b64(t, c.ContentHash))
+			got, err := PositionedLeafHash(alg, c.Partition, c.Offset, c.Index, c.NotaryTs, b64(t, c.ContentHash), c.ID)
 			require.NoError(t, err)
 			require.Equal(t, b64(t, c.LeafHash), got)
 			// The explicit preimage layout, independent of the helper above.

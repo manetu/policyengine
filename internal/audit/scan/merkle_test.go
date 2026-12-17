@@ -5,6 +5,7 @@
 package scan
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,7 +29,7 @@ func leafRows(alg notaryv1.HashAlgorithm, n int) []LeafRow {
 		if err != nil {
 			panic(err)
 		}
-		leaves[i] = LeafRow{ID: "id", Seq: int64(10 + i), LeafIndex: int64(i), LeafHashB64: auditcore.B64URLEncode(h)}
+		leaves[i] = LeafRow{ID: fmt.Sprintf("id-%d", i), Seq: int64(10 + i), LeafIndex: int64(i), LeafHashB64: auditcore.B64URLEncode(h)}
 	}
 	return leaves
 }
@@ -42,7 +43,7 @@ func TestRecomputeBatchRootMatchesBuiltTree(t *testing.T) {
 			for i, l := range leaves {
 				raw, err := auditcore.B64URLDecode(l.LeafHashB64)
 				require.NoError(t, err)
-				positioned[i], err = verify.PositionedLeafHash(alg, partition, l.Seq, uint64(l.LeafIndex), notaryTs, raw)
+				positioned[i], err = verify.PositionedLeafHash(alg, partition, l.Seq, uint64(l.LeafIndex), notaryTs, raw, l.ID)
 				require.NoError(t, err)
 			}
 			wantRoot, err := auditcore.Root(auditcore.BuildTree(alg, positioned))
@@ -64,6 +65,23 @@ func TestRecomputeBatchRootFollowsTheSignedAlgorithm(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, r384, 48)
 	assert.Len(t, r256, 32)
+}
+
+// A served leaf's id is part of the signed leaf (format_version 2), so relabelling
+// a leaf in the /leaves response must change the recomputed root: this is what
+// makes the id -> position mapping tamper-evident.
+func TestRecomputeBatchRootBindsTheLeafID(t *testing.T) {
+	alg := notaryv1.HashAlgorithm_SHA_384
+	root := signedRootFor(alg, 0, 1)
+	leaves := leafRows(alg, 3)
+	want, err := recomputeBatchRoot(root, leaves)
+	require.NoError(t, err)
+
+	relabelled := append([]LeafRow(nil), leaves...)
+	relabelled[1].ID = "some-other-id"
+	got, err := recomputeBatchRoot(root, relabelled)
+	require.NoError(t, err)
+	assert.NotEqual(t, want, got, "changing a leaf id must change the recomputed root")
 }
 
 func TestRecomputeBatchRootRejectsWrongSizedLeafHash(t *testing.T) {

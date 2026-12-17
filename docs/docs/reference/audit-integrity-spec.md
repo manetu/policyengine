@@ -269,7 +269,7 @@ A verifier MUST apply these rules. Rules 1 to 5 govern every `SignedEnvelope`; 6
 2. **The algorithm comes from the pinned key's SPKI, never from data.**
 3. **A `Signature.alg` that disagrees with the key's type is rejected.**
 4. **The payload's signed `key_id` MUST equal the envelope's `Signature.key_id`.**
-5. **An unknown `format_version` (only `1` is defined) and any `*_UNSPECIFIED` enum value are rejected.** A bundle
+5. **An unknown `format_version` (only `2` is defined) and any `*_UNSPECIFIED` enum value are rejected.** A bundle
    whose `schema_major` is not `1` is refused before any rule applies; a greater `schema_minor` is accepted, since minor
    versions are additive.
 6. **`hash_alg` MUST NOT be mixed within a chain** (nor within a bundle): every root and record considered together uses
@@ -289,7 +289,7 @@ The reference verifier applies the envelope checks in this order, and names the 
 | `unpinned-key-id` | `key_id` matches no pinned key (rule 1). |
 | `alg-mismatch` | `Signature.alg` disagrees with the key's type (rule 3). Unreachable while ML-DSA-87 is the only algorithm. |
 | `bad-signature` | The signature does not verify over the PAE. |
-| `unknown-format-version` | The payload's `format_version` is not 1 (rule 5). |
+| `unknown-format-version` | The payload's `format_version` is not 2 (rule 5). |
 | `unsupported-hash-alg` | The payload's `hash_alg` is unspecified or unknown (rule 5). |
 | `key-id-mismatch` | The payload's `key_id` differs from the envelope's (rule 4). |
 
@@ -312,9 +312,9 @@ root. That is sufficient: the root's signature covers `root_hash`, and `root_has
 
 ### Positioned leaf {#positioned-leaf}
 
-Each leaf in a batch's Merkle tree is not the bare `leaf_hash` but a hash that also binds the record's *position*, so
-that a record that is dropped, substituted or reordered fails inclusion against the signed root even though its own hash
-still matches:
+Each leaf in a batch's Merkle tree is not the bare `leaf_hash` but a hash that also binds the record's *position* and its
+*id*, so that a record that is dropped, substituted, reordered or relabelled fails inclusion against the signed root even
+though its own hash still matches:
 
 ```
 positioned_leaf = digest(hash_alg,
@@ -322,12 +322,21 @@ positioned_leaf = digest(hash_alg,
    ‖  i64be(offset)          # MerkleProof.offset: the record's source offset within the partition
    ‖  u64be(leaf_index)      # MerkleProof.leaf_index: 0-based position in the batch's tree
    ‖  i64be(notary_ts)       # SignedRoot.notary_ts_to
-   ‖  leaf_hash )            # digest-len(hash_alg) raw bytes
+   ‖  leaf_hash              # digest-len(hash_alg) raw bytes
+   ‖  u32be(len(id))         # the byte length of the id below
+   ‖  id )                   # the record id: UTF-8, the AccessRecord metadata.id (BundledRecord.record_id)
 ```
 
-The layout is fixed binary: 4 + 8 + 8 + 8 bytes of header followed by the leaf hash. `i64be` is the two's-complement
-big-endian encoding. `partition` and `notary_ts` always come from the **signed** root; `offset` and `leaf_index` come from
-the (unsigned) proof, and are protected because they are hashed into the leaf.
+The layout is fixed binary: 4 + 8 + 8 + 8 bytes of header, the leaf hash, then the length-prefixed id. The leaf hash has a
+fixed length per `hash_alg` and the id is length-prefixed, so the encoding is unambiguous. `i64be` is the two's-complement
+big-endian encoding. `partition` and `notary_ts` always come from the **signed** root; `offset`, `leaf_index` and the id come
+from the (unsigned) proof or leaf row, and are protected because they are hashed into the leaf. A zero-length id is encoded
+as `u32be(0)` with no id bytes.
+
+This layout is `format_version` 2. `format_version` 1 had no trailing `u32be(len(id)) ‖ id`, so its leaves, and therefore
+its roots, differ: version 1 evidence is rejected as `unknown-format-version` and never reaches the Merkle check. Any change
+to a signed layout MUST change `format_version`, so that an older verifier refuses the evidence by name instead of
+reporting it as tampered.
 
 `notary_ts_to` is the instant the notary sealed the batch. It is the value used for the positioned leaf, for ordering,
 for the retention floor and for anchor keys. `notary_ts_from` is signed and carried, and no verifier rule depends on it.
@@ -403,7 +412,7 @@ All of its fields are signed:
 
 | Field | Meaning |
 |-------|---------|
-| `format_version` | MUST be `1`. |
+| `format_version` | MUST be `2`. |
 | `hash_alg` | The hash algorithm for every digest in this root and its records. |
 | `key_id` | The signing key's id; MUST equal the envelope's `Signature.key_id` ([key id](#key-id)). |
 | `root_id` | The identifier under which the root is anchored ([below](#root-id)). |
@@ -694,7 +703,7 @@ Returns NDJSON: one JSON object per line, one line per leaf of that root. At mos
 
 Rows are not guaranteed to arrive in order. `seq` is the source offset (`MerkleProof.offset`). `leaf_index` values MUST be the dense
 sequence `0..n-1`, and each `leaf_hash_b64` MUST decode to exactly `digest-len(hash_alg)` bytes. The verifier rebuilds each positioned leaf from
-`partition`, `seq`, `leaf_index`, the root's `notary_ts_to` and the leaf hash, recomputes the root, and requires it to equal the anchored `root_hash`.
+`partition`, `seq`, `leaf_index`, the root's `notary_ts_to`, the leaf hash and the row's `id`, recomputes the root, and requires it to equal the anchored `root_hash`.
 
 ### `POST /api/v1/notary/record-existence`
 
@@ -818,7 +827,7 @@ A head is a `SignedHead` carried verbatim as the `payload` of an envelope whose 
 
 | Field | Meaning |
 |-------|---------|
-| `format_version`, `hash_alg`, `key_id` | As for a root: `format_version` MUST be 1, `hash_alg` supported, and `key_id` equal to the envelope's. |
+| `format_version`, `hash_alg`, `key_id` | As for a root: `format_version` MUST be 2, `hash_alg` supported, and `key_id` equal to the envelope's. |
 | `partition` | The partition number. |
 | `root_id`, `root_hash` | The tip root. The hash binds the head to that root's bytes. |
 | `to_seq`, `notary_ts_to` | Copied from the tip root. For a partition whose tip is a [never-sealed heartbeat](#heartbeat-roots), `to_seq` is 2<sup>64</sup>−1, as on that root. |

@@ -151,7 +151,7 @@ func withEnvelope(root EnumeratedRoot, mutate func(*notaryv1.SignedEnvelope)) En
 func buildSignedRoot(t *testing.T, kp testKeyPair, rootHash []byte, partition, partitionCount, treeSize int, fromSeq, toSeq, notaryTs int64, prevRootID string, prevRootHash []byte) rootFixture {
 	t.Helper()
 	return rootFixture{kp: kp, root: &notaryv1.SignedRoot{
-		FormatVersion: 1, HashAlg: kp.alg, KeyId: kp.keyID(),
+		FormatVersion: 2, HashAlg: kp.alg, KeyId: kp.keyID(),
 		RootHash: rootHash, TreeSize: uint64(treeSize),
 		Partition: uint32(partition), PartitionCount: uint32(partitionCount),
 		FromSeq: uint64(fromSeq), ToSeq: uint64(toSeq),
@@ -173,14 +173,28 @@ type testBatch struct {
 
 func buildBatch(t *testing.T, kp testKeyPair, partition, partitionCount int, fromSeq int64, n int, notaryTs int64, prevRootID string, prevRootHash []byte) testBatch {
 	t.Helper()
+	return buildBatchLabeled(t, kp, partition, partitionCount, fromSeq, n, notaryTs, prevRootID, prevRootHash, nil)
+}
+
+// buildBatchLabeled is buildBatch where labels[i], when present, is the id the
+// notary SEALS leaf i under (it is hashed into the signed leaf and served in /leaves),
+// while the record content stays that of the leaf's natural id. It models a producer
+// that genuinely seals one id at several positions with different content: a validly
+// signed anomaly, as opposed to a served id edited after signing (which now breaks
+// the signed root; see TestScanRelabelledLeafAfterSealingIsBatchDensity).
+func buildBatchLabeled(t *testing.T, kp testKeyPair, partition, partitionCount int, fromSeq int64, n int, notaryTs int64, prevRootID string, prevRootHash []byte, labels map[int]string) testBatch {
+	t.Helper()
 	leafHashes := make([][]byte, n)
 	contentHashes := make(map[int64][]byte, n)
 	leaves := make([]LeafRow, n)
 	for i := 0; i < n; i++ {
 		id := idFor(partition, fromSeq+int64(i))
 		content := kp.digest(recordPBFor(id))
+		if label, ok := labels[i]; ok {
+			id = label
+		}
 		contentHashes[int64(i)] = content
-		lh, err := verify.PositionedLeafHash(kp.alg, uint32(partition), fromSeq+int64(i), uint64(i), notaryTs, content)
+		lh, err := verify.PositionedLeafHash(kp.alg, uint32(partition), fromSeq+int64(i), uint64(i), notaryTs, content, id)
 		require.NoError(t, err)
 		leafHashes[i] = lh
 		leaves[i] = LeafRow{ID: id, Seq: fromSeq + int64(i), LeafIndex: int64(i), LeafHashB64: auditcore.B64URLEncode(content)}
@@ -227,7 +241,7 @@ func (kp testKeyPair) headProto(partition int, h AnchorPointer, mutate ...func(*
 		h.RootHash = kp.placeholder()
 	}
 	sh := &notaryv1.SignedHead{
-		FormatVersion: 1, HashAlg: kp.alg, KeyId: kp.keyID(), Partition: uint32(partition),
+		FormatVersion: 2, HashAlg: kp.alg, KeyId: kp.keyID(), Partition: uint32(partition),
 		RootId: h.RootID, RootHash: h.RootHash, ToSeq: uint64(h.ToSeq), NotaryTsTo: h.NotaryTsTo, HeadTs: h.HeadTs,
 	}
 	for _, m := range mutate {
