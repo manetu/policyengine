@@ -115,7 +115,7 @@ func mustMarshal(m proto.Message) []byte {
 // and signs it.
 func (n *Notary) SignRoot(r *notaryv1.SignedRoot) []byte {
 	if r.FormatVersion == 0 {
-		r.FormatVersion = 1
+		r.FormatVersion = 2
 	}
 	if r.HashAlg == notaryv1.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED {
 		r.HashAlg = n.Alg
@@ -130,7 +130,7 @@ func (n *Notary) SignRoot(r *notaryv1.SignedRoot) []byte {
 // and signs it.
 func (n *Notary) SignHead(h *notaryv1.SignedHead) []byte {
 	if h.FormatVersion == 0 {
-		h.FormatVersion = 1
+		h.FormatVersion = 2
 	}
 	if h.HashAlg == notaryv1.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED {
 		h.HashAlg = n.Alg
@@ -190,14 +190,18 @@ type BatchOpts struct {
 	Mutate func(*notaryv1.SignedRoot)
 }
 
-// PositionedLeaf is the leaf preimage digest: u32 P || i64 O || u64 index ||
-// i64 notary_ts || leaf hash, digested.
-func PositionedLeaf(alg notaryv1.HashAlgorithm, partition uint32, offset int64, index uint64, ts int64, leafHash []byte) []byte {
+// PositionedLeaf is the leaf preimage digest (format_version 2): u32 P || i64 O ||
+// u64 index || i64 notary_ts || leaf hash || u32 len(id) || id, digested. This is a
+// deliberately independent copy of verify.PositionedLeafHash, so a change to one
+// layout cannot silently carry the other along.
+func PositionedLeaf(alg notaryv1.HashAlgorithm, partition uint32, offset int64, index uint64, ts int64, leafHash []byte, id string) []byte {
 	b := binary.BigEndian.AppendUint32(nil, partition)
 	b = binary.BigEndian.AppendUint64(b, uint64(offset)) // #nosec G115 -- test fixture, bit-pattern or small value
 	b = binary.BigEndian.AppendUint64(b, index)
 	b = binary.BigEndian.AppendUint64(b, uint64(ts)) // #nosec G115 -- test fixture, bit-pattern or small value
 	b = append(b, leafHash...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(id))) // #nosec G115 -- test fixture, short id
+	b = append(b, id...)
 	return mustDigest(alg, b)
 }
 
@@ -212,7 +216,7 @@ func (n *Notary) BuildBatch(o BatchOpts, leaves ...Leaf) *Batch {
 	positioned := make([][]byte, len(leaves))
 	for i, l := range leaves {
 		hashes[i] = mustDigest(alg, l.RecordPB)
-		positioned[i] = PositionedLeaf(alg, o.Partition, l.Offset, uint64(i), o.NotaryTs, hashes[i])
+		positioned[i] = PositionedLeaf(alg, o.Partition, l.Offset, uint64(i), o.NotaryTs, hashes[i], embeddedID(l.RecordPB))
 	}
 	tree := auditcore.BuildTree(alg, positioned)
 	rootHash, err := auditcore.Root(tree)
@@ -221,7 +225,7 @@ func (n *Notary) BuildBatch(o BatchOpts, leaves ...Leaf) *Batch {
 	}
 	from, to := uint64(leaves[0].Offset), uint64(leaves[len(leaves)-1].Offset) // #nosec G115 -- test fixture, bit-pattern or small value
 	root := &notaryv1.SignedRoot{
-		FormatVersion: 1, HashAlg: alg, KeyId: n.KeyID,
+		FormatVersion: 2, HashAlg: alg, KeyId: n.KeyID,
 		RootId:   RootID(alg, o.Partition, from, to, uint64(len(leaves))),
 		RootHash: rootHash, TreeSize: uint64(len(leaves)),
 		Partition: o.Partition, PartitionCount: 1, FromSeq: from, ToSeq: to,
@@ -262,7 +266,7 @@ func (n *Notary) BuildHeartbeat(o BatchOpts, lastToSeq uint64) *Batch {
 	pre := append([]byte("heartbeat"), binary.BigEndian.AppendUint32(nil, o.Partition)...)
 	pre = binary.BigEndian.AppendUint64(pre, lastToSeq)
 	root := &notaryv1.SignedRoot{
-		FormatVersion: 1, HashAlg: n.Alg, KeyId: n.KeyID,
+		FormatVersion: 2, HashAlg: n.Alg, KeyId: n.KeyID,
 		RootId:   RootID(n.Alg, o.Partition, lastToSeq, lastToSeq, 0),
 		RootHash: mustDigest(n.Alg, pre), TreeSize: 0,
 		Partition: o.Partition, PartitionCount: 1, FromSeq: lastToSeq, ToSeq: lastToSeq,

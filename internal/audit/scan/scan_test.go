@@ -28,11 +28,18 @@ func setupClean(t *testing.T) (testKeyPair, *fakeAnchorClient, *fakeNotaryServer
 // setupCleanAlg is setupClean for a notary hashing with alg.
 func setupCleanAlg(t *testing.T, alg notaryv1.HashAlgorithm) (testKeyPair, *fakeAnchorClient, *fakeNotaryServer) {
 	t.Helper()
+	return setupCleanLabeledAlg(t, alg, nil)
+}
+
+// setupCleanLabeledAlg is setupCleanAlg where the first batch seals the leaves in
+// labels (leaf index -> id) under those ids; see buildBatchLabeled.
+func setupCleanLabeledAlg(t *testing.T, alg notaryv1.HashAlgorithm, labels map[int]string) (testKeyPair, *fakeAnchorClient, *fakeNotaryServer) {
+	t.Helper()
 	kp := genTestKeyPairAlg(t, alg)
 	anchor := newFakeAnchorClient()
 	ns := newFakeNotaryServer(t)
 
-	b1 := buildBatch(t, kp, 0, 1, 0, 3, 1000, "", nil)
+	b1 := buildBatchLabeled(t, kp, 0, 1, 0, 3, 1000, "", nil, labels)
 	rootHash1 := b1.root.hash()
 	b2 := buildBatch(t, kp, 0, 1, 3, 2, 2000, "root-0", rootHash1)
 
@@ -156,7 +163,7 @@ func TestScanInteriorNonLeafOffsetsAreCounted(t *testing.T) {
 	leaves := make([]LeafRow, len(seqs))
 	for i, seq := range seqs {
 		content := kp.digest(recordPBFor(idFor(0, seq)))
-		lh, err := verify.PositionedLeafHash(kp.alg, 0, seq, uint64(i), 1000, content)
+		lh, err := verify.PositionedLeafHash(kp.alg, 0, seq, uint64(i), 1000, content, idFor(0, seq))
 		require.NoError(t, err)
 		leafHashes[i] = lh
 		leaves[i] = LeafRow{ID: idFor(0, seq), Seq: seq, LeafIndex: int64(i), LeafHashB64: auditcore.B64URLEncode(content)}
@@ -347,7 +354,7 @@ func TestScanRootsFailingTheEnvelopeRulesAreRootSignatureFindings(t *testing.T) 
 			return signRaw(kp, r, func(x *notaryv1.SignedRoot) { x.HashAlg = 99 })
 		}, "unsupported-hash-alg"},
 		"unknown format_version": {func(kp testKeyPair, r EnumeratedRoot) EnumeratedRoot {
-			return signRaw(kp, r, func(x *notaryv1.SignedRoot) { x.FormatVersion = 2 })
+			return signRaw(kp, r, func(x *notaryv1.SignedRoot) { x.FormatVersion = 3 })
 		}, "unknown-format-version"},
 		"payload is a head, not a root": {func(kp testKeyPair, r EnumeratedRoot) EnumeratedRoot {
 			r.Envelope = kp.signHeadRaw(kp.headProto(0, AnchorPointer{RootID: "x", ToSeq: 1, NotaryTsTo: 5}))

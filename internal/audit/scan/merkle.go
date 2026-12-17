@@ -59,7 +59,7 @@ func buildLeafTree(root *notaryv1.SignedRoot, leaves []LeafRow) ([]LeafRow, [][]
 	}
 	positioned := make([][]byte, len(sorted))
 	for i, l := range sorted {
-		lh, err := verify.PositionedLeafHash(alg, root.GetPartition(), l.Seq, uint64(l.LeafIndex), root.GetNotaryTsTo(), hashes[i]) // #nosec G115 -- LeafIndex == i >= 0
+		lh, err := verify.PositionedLeafHash(alg, root.GetPartition(), l.Seq, uint64(l.LeafIndex), root.GetNotaryTsTo(), hashes[i], l.ID) // #nosec G115 -- LeafIndex == i >= 0
 		if err != nil {
 			return nil, nil, err
 		}

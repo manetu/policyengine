@@ -24,7 +24,12 @@ const (
 	HeadPayloadType = "application/vnd.manetu.notary.head.v1"
 	// FormatVersion is the only SignedRoot/SignedHead format_version this
 	// verifier accepts.
-	FormatVersion = 1
+	//
+	// Version 2 binds each record's id into its Merkle leaf (see
+	// PositionedLeafHash). Version 1 evidence has a different leaf preimage and
+	// cannot be verified against it, so it is refused by name rather than
+	// reported as a Merkle mismatch.
+	FormatVersion = 2
 )
 
 // PAE returns the exact bytes that are signed for an envelope:
@@ -169,7 +174,10 @@ func VerifyEnvelope(kr *Keyring, envelope []byte, allowed ...string) (*VerifiedE
 	}
 	switch {
 	case formatVersion != FormatVersion:
-		return nil, envFail(FailUnknownFormatVersion, "format_version %d is not supported", formatVersion)
+		if formatVersion == 1 {
+			return nil, envFail(FailUnknownFormatVersion, "format_version 1 is not supported: it predates the record-id binding in the Merkle leaf (this verifier requires format_version %d); verify it with an mpe release before that change", FormatVersion)
+		}
+		return nil, envFail(FailUnknownFormatVersion, "format_version %d is not supported (this verifier requires format_version %d)", formatVersion, FormatVersion)
 	case !auditcore.SupportedHashAlg(hashAlg):
 		return nil, envFail(FailUnsupportedHashAlg, "hash_alg %s is not a supported hash algorithm", hashAlg)
 	case payloadKeyID != sig.GetKeyId():

@@ -74,7 +74,7 @@ Points that matter to a reader:
 
 - **Signed data is never re-encoded.** Each `signed_roots` value is the serialized `SignedEnvelope` exactly as signed; inside it, the `SignedRoot` is carried as opaque bytes. `record_pb` is the exact `AccessRecord` byte string that was hashed. A verifier verifies and hashes the bytes it receives, and decodes them only afterwards.
 - **A record has no signature of its own.** It is proven by recomputing `leaf_hash` from `record_pb` and folding its inclusion proof to the `root_hash` of a signed root. The root's signature is what authenticates every record beneath it.
-- **The proof's fields are unsigned but bound.** `leaf_index`, `partition`, `offset` and `notary_ts` are not themselves signed, but they are hashed into the positioned leaf (see the spec's [positioned leaf](/reference/audit-integrity-spec#positioned-leaf)), and `partition` and `notary_ts` must equal the signed root's values, so none can be altered without breaking inclusion.
+- **The proof's fields are unsigned but bound.** `leaf_index`, `partition`, `offset` and `notary_ts` are not themselves signed (nor is `record_id`, which is checked against the id inside `record_pb`), but they are hashed into the positioned leaf (see the spec's [positioned leaf](/reference/audit-integrity-spec#positioned-leaf)), and `partition` and `notary_ts` must equal the signed root's values, so none can be altered without breaking inclusion.
 - **`type`, `schema_major`, `schema_minor` and `requested_ids` are unsigned**, and are never evidence. `type` and `schema_major` are a fail-fast gate (below); `requested_ids` is only a declaration of what the bundle was assembled for.
 - **`anchor_refs` are references, not proofs in themselves.** See Steps 7 and 8.
 
@@ -93,7 +93,7 @@ For every entry of `signed_roots`, decode the value as a `SignedEnvelope` and ap
 1. `payload_type` is the root type (`application/vnd.manetu.notary.root.v1`) and the envelope carries **exactly one** signature;
 2. `Signature.alg` is specified and known, the **pinned key is selected by `Signature.key_id`**, and `alg` agrees with that key's type (the algorithm is always taken from the pinned key, never from the bundle);
 3. the signature verifies over `PAE(payload_type, payload)` ([PAE](/reference/audit-integrity-spec#envelope));
-4. only then decode `payload` as a `SignedRoot`: `format_version` is `1`, `hash_alg` is a supported value (`SHA_384` or `SHA_256`), and the payload's signed `key_id` **equals** the envelope's `key_id`.
+4. only then decode `payload` as a `SignedRoot`: `format_version` is `2`, `hash_alg` is a supported value (`SHA_384` or `SHA_256`), and the payload's signed `key_id` **equals** the envelope's `key_id`.
 
 Then check that the `signed_roots` key is the [`root_id`](/reference/audit-integrity-spec#root-id) recomputed from the signed root's `hash_alg`, kind, `partition`, `from_seq` and `to_seq`, and that `root_hash` (and `prev_root_hash`, when `prev_root_id` is set) are exactly `digest-len(hash_alg)` bytes.
 
@@ -122,7 +122,7 @@ Against the record's signed root `R` (see the spec's [inclusion proof](/referenc
 2. `proof.leaf_index < R.tree_size`;
 3. every hash is `digest-len(alg)` bytes, the path has the exact length the tree shape dictates, and each `side` is `LEFT` or `RIGHT` as `leaf_index` and `tree_size` imply (at most 64 steps);
 4. compute the [positioned leaf](/reference/audit-integrity-spec#positioned-leaf)
-   `digest(alg, u32be(R.partition) ‖ i64be(proof.offset) ‖ u64be(proof.leaf_index) ‖ i64be(R.notary_ts_to) ‖ leaf_hash)`, the leaf node `digest(alg, 0x00 ‖ positioned_leaf)`, and fold the path (`node = digest(alg, 0x01 ‖ left ‖ right)`);
+   `digest(alg, u32be(R.partition) ‖ i64be(proof.offset) ‖ u64be(proof.leaf_index) ‖ i64be(R.notary_ts_to) ‖ leaf_hash ‖ u32be(len(rec.record_id)) ‖ rec.record_id)`, the leaf node `digest(alg, 0x00 ‖ positioned_leaf)`, and fold the path (`node = digest(alg, 0x01 ‖ left ‖ right)`);
 5. the result MUST equal `R.root_hash`.
 
 A record that passes Steps 1 to 4 is **verified**. Anything else is `TAMPERED`; there is no third state, because a record either verifies against a signed root or it does not.

@@ -7,6 +7,7 @@ package verify
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 
 	"github.com/manetu/policyengine/internal/audit/auditcore"
 	notaryv1 "github.com/manetu/policyengine/pkg/protos/manetu/policyengine/notary/v1"
@@ -20,19 +21,30 @@ import (
 const maxAuditPathSteps = 64
 
 // PositionedLeafHash computes the notary's Merkle-tree leaf: the digest of a
-// record's leaf hash bound to its tree position, so a deleted, substituted or
-// re-ordered record fails the inclusion check even though its content hash is
-// intact. The digest is taken over the fixed layout:
+// record's leaf hash bound to its tree position and its record id, so a deleted,
+// substituted, re-ordered or re-labelled record fails the inclusion check even
+// though its content hash is intact. The digest is taken over the fixed layout:
 //
-//	digest(alg, u32be(partition) || i64be(offset) || u64be(index) || i64be(notary_ts) || leaf_hash)
+//	digest(alg, u32be(partition) || i64be(offset) || u64be(index) || i64be(notary_ts)
+//	            || leaf_hash || u32be(len(id)) || id)
+//
+// id is the record's UTF-8 id (the AccessRecord metadata.id). The content hash has
+// a fixed length per algorithm and the id is length-prefixed, so the encoding is
+// unambiguous. This layout is format_version 2; format_version 1 evidence omitted
+// the trailing id and is rejected by the envelope check, never hashed here.
 //
 // The layout is fixed binary (protobuf serialization is not deterministic).
-func PositionedLeafHash(alg notaryv1.HashAlgorithm, partition uint32, offset int64, index uint64, notaryTs int64, leafHash []byte) ([]byte, error) {
+func PositionedLeafHash(alg notaryv1.HashAlgorithm, partition uint32, offset int64, index uint64, notaryTs int64, leafHash []byte, id string) ([]byte, error) {
+	if uint64(len(id)) > math.MaxUint32 {
+		return nil, fmt.Errorf("record id is %d bytes, too long for the u32 length prefix", len(id))
+	}
 	buf := binary.BigEndian.AppendUint32(nil, partition)
 	buf = binary.BigEndian.AppendUint64(buf, uint64(offset)) // #nosec G115 -- two's-complement bit pattern, as the spec's i64be
 	buf = binary.BigEndian.AppendUint64(buf, index)
 	buf = binary.BigEndian.AppendUint64(buf, uint64(notaryTs)) // #nosec G115 -- two's-complement bit pattern, as the spec's i64be
 	buf = append(buf, leafHash...)
+	buf = binary.BigEndian.AppendUint32(buf, uint32(len(id))) // #nosec G115 -- bounded above
+	buf = append(buf, id...)
 	return auditcore.Digest(alg, buf)
 }
 
@@ -118,7 +130,7 @@ func checkMerkleInclusion(root *notaryv1.SignedRoot, rec *notaryv1.BundledRecord
 			return fmt.Sprintf("audit path step %d is on the wrong side for leaf %d of %d", i, proof.GetLeafIndex(), root.GetTreeSize())
 		}
 	}
-	positioned, err := PositionedLeafHash(alg, root.GetPartition(), proof.GetOffset(), proof.GetLeafIndex(), root.GetNotaryTsTo(), rec.GetLeafHash())
+	positioned, err := PositionedLeafHash(alg, root.GetPartition(), proof.GetOffset(), proof.GetLeafIndex(), root.GetNotaryTsTo(), rec.GetLeafHash(), rec.GetRecordId())
 	if err != nil {
 		return err.Error()
 	}

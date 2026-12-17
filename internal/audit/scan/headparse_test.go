@@ -133,7 +133,7 @@ func TestHeadAuthDetailNamesWhatIsWrong(t *testing.T) {
 		"unspecified hash_alg": {kp.signHeadRaw(kp.headProto(0, base, func(h *notaryv1.SignedHead) {
 			h.HashAlg = notaryv1.HashAlgorithm_HASH_ALGORITHM_UNSPECIFIED
 		})), "unsupported-hash-alg"},
-		"unknown format_version": {kp.n.SignHead(kp.headProto(0, base, func(h *notaryv1.SignedHead) { h.FormatVersion = 2 })), "unknown-format-version"},
+		"unknown format_version": {kp.n.SignHead(kp.headProto(0, base, func(h *notaryv1.SignedHead) { h.FormatVersion = 3 })), "unknown-format-version"},
 		"unspecified signature alg": {kp.n.EnvelopeWith(verify.HeadPayloadType, mustMarshal(kp.headProto(0, base)),
 			notaryv1.SignatureAlgorithm_SIGNATURE_ALGORITHM_UNSPECIFIED, kp.keyID()), "unspecified-enum"},
 	}

@@ -42,7 +42,7 @@ unknown value are never accepted.
 | `pae[]` | the bytes that are signed: `"MANETU-NOTARY-v1" ‖ u64be(len type) ‖ type ‖ u64be(len payload) ‖ payload`, for root and head types, empty and long payloads |
 | `hash[]` | digests and digest lengths for SHA-384 and SHA-256, and that `UNSPECIFIED` and unknown values are unsupported |
 | `key_id[]` | fixed ML-DSA-87 seeds, their public keys (2592 bytes), the DER SubjectPublicKeyInfo, and `key_id` = first 16 hex characters of SHA-384(SPKI DER) |
-| `positioned_leaf[]` | the leaf digest `digest(u32be(partition) ‖ i64be(offset) ‖ u64be(index) ‖ i64be(notary_ts) ‖ leaf_hash)` with `leaf_hash` = digest(record_pb), including extreme and negative values |
+| `positioned_leaf[]` | the leaf digest `digest(u32be(partition) ‖ i64be(offset) ‖ u64be(index) ‖ i64be(notary_ts) ‖ leaf_hash ‖ u32be(len(id)) ‖ id)` with `leaf_hash` = digest(record_pb) and `id` the record id (UTF-8), including extreme and negative values, an empty id and a multi-byte id |
 | `merkle_tree[]` | RFC 6962 roots (leaf prefix `0x00`, node prefix `0x01`, an odd last node is promoted unchanged) for every size 1 to 17, both hashes. A tree of size n uses the first n `leaf_data_hex` entries |
 | `audit_path[]` | for every tree size 1 to 17 and every leaf index, the side (`LEFT`/`RIGHT`) of each audit-path sibling, bottom-up, so also the exact path length |
 | `inclusion_proof[]` | complete audit paths (sides and hashes) with the root they reproduce, for several sizes including 1, 2, 3, 5 to 9 and 17 |
@@ -63,7 +63,7 @@ unknown value are never accepted.
 | signature relabelled with another pinned key's id | `bad-signature` | the key is selected by `key_id` and must verify |
 | `key_id` not pinned, or missing | `unpinned-key-id` | only pinned keys are trusted |
 | payload `hash_alg` unspecified or unknown | `unsupported-hash-alg` | |
-| `format_version` other than 1 | `unknown-format-version` | |
+| `format_version` other than 2 | `unknown-format-version` | |
 | `payload_type` neither root nor head | `unknown-payload-type` | |
 | root presented where a head is expected, and the reverse | `unknown-payload-type` | the caller restricts the accepted types |
 | root relabelled as head (or reverse) after signing | `bad-signature` | domain separation: the PAE binds the type |
