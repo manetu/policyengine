@@ -693,6 +693,12 @@ store. It gets them from the notary's read-only proxy, authenticated with the de
 (sent as an `Authorization` header). The proxy is **untrusted**; every value it returns is checked against anchor-verified data. These two
 endpoints return newline-delimited JSON; the base64 fields use the alphabets named below.
 
+**Busy proxy.** Either endpoint may answer HTTP `503` with a `Retry-After` header (a number of seconds, or an HTTP date) while the proxy is
+temporarily unable to serve. Both endpoints are read-only, so a client can repeat a request. `mpe audit completeness` retries a `503`, and only a
+`503`, up to 5 attempts in all: it waits the advertised time before each retry (at most 30 seconds, and 1 second when the header is missing or
+unusable), then fails the scan with the status. Any other non-`200` status fails the request at once. A scan issues many requests (one `/leaves`
+per root, one `record-existence` per 1,000 ids), so an implementation should retry in the same way: a single refusal would otherwise abort a long scan.
+
 ### `GET /api/v1/notary/leaves?root_id=<root_id>`
 
 Returns NDJSON: one JSON object per line, one line per leaf of that root. At most 10,000 rows (a larger root is an error, not truncated).
