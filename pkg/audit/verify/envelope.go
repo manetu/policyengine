@@ -6,6 +6,7 @@ package verify
 
 import (
 	"fmt"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -69,6 +70,11 @@ const (
 type EnvelopeError struct {
 	Kind   FailureKind
 	Detail string
+	// KeyID is the signature's key_id, clipped for display, when Kind is
+	// FailUnpinnedKeyID and the signature named one. It is empty when the
+	// signature carried no key_id, which is a malformed envelope and not a key
+	// the auditor could go and pin.
+	KeyID string
 }
 
 func (e *EnvelopeError) Error() string { return "verify: envelope " + string(e.Kind) + ": " + e.Detail }
@@ -137,7 +143,11 @@ func VerifyEnvelope(kr *Keyring, envelope []byte, allowed ...string) (*VerifiedE
 	}
 	key, ok := kr.lookup(sig.GetKeyId())
 	if !ok {
-		return nil, envFail(FailUnpinnedKeyID, "%s", unpinnedKeyDetail(kr, sig.GetKeyId()))
+		ee := envFail(FailUnpinnedKeyID, "%s", unpinnedKeyDetail(kr, sig.GetKeyId()))
+		if strings.TrimSpace(sig.GetKeyId()) != "" {
+			ee.KeyID = clip(sig.GetKeyId())
+		}
+		return nil, ee
 	}
 	if sig.GetAlg() != key.alg {
 		return nil, envFail(FailAlgMismatch, "signature alg %s disagrees with the key type %s", sig.GetAlg(), key.alg)

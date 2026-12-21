@@ -18,17 +18,21 @@ import (
 // a few kilobytes. A var so tests can shrink it.
 var MaxKeyFileBytes int64 = 1 << 20
 
-// readKeyFile reads path through a bounded reader, so an oversized or unbounded
-// file (a FIFO, say) is rejected without first being read whole.
-func readKeyFile(path string) ([]byte, error) {
-	f, err := os.Open(path) // #nosec G304 -- CLI tool intentionally reads user-provided paths
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close() //nolint:errcheck // read-only fd; nothing to react to on close failure
+// StdinKey is the --public-key value that reads the notary keyring from
+// standard input, so a published keyring can be piped straight in. It cannot be
+// combined with a bundle that is also read from standard input.
+const StdinKey = "-"
+
+// StdinKeySource is where StdinKey reads the keyring from. Nil means the
+// process's standard input; tests set it to avoid touching os.Stdin.
+var StdinKeySource io.Reader
+
+// readKeyData reads r through a bounded reader, so an oversized or unbounded
+// source (a FIFO, say) is rejected without first being read whole.
+func readKeyData(r io.Reader) ([]byte, error) {
 	// One byte past the cap, so an oversized file is detected rather than
 	// silently truncated into something that might still parse.
-	data, err := io.ReadAll(io.LimitReader(f, MaxKeyFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(r, MaxKeyFileBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -36,6 +40,16 @@ func readKeyFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("key file exceeds %d byte limit", MaxKeyFileBytes)
 	}
 	return data, nil
+}
+
+// readKeyFile reads path through a bounded reader.
+func readKeyFile(path string) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- CLI tool intentionally reads user-provided paths
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck // read-only fd; nothing to react to on close failure
+	return readKeyData(f)
 }
 
 func loadKeyFile(path string) (interface{}, error) {
@@ -62,19 +76,45 @@ func keyKind(k interface{}) string {
 	}
 }
 
-// LoadNotaryKeys reads the pinned notary public keys. Every key must be
-// ML-DSA-87; an error names the file and what was wrong with it.
+// LoadNotaryKeys reads the pinned notary public keys. Each path is a PEM file
+// holding one key or a whole keyring (several concatenated PEM blocks, the form
+// the notary publishes its current and retired keys in), or StdinKey for the same
+// on standard input. Every key must be ML-DSA-87; an error names the source and
+// what was wrong with it.
 func LoadNotaryKeys(paths []string) ([]interface{}, error) {
 	keys := make([]interface{}, 0, len(paths))
+	stdinUsed := false
 	for _, path := range paths {
-		k, err := loadKeyFile(path)
+		var data []byte
+		var err error
+		name := Sanitize(path)
+		if path == StdinKey {
+			if stdinUsed {
+				return nil, fmt.Errorf("%s: standard input can supply the keyring only once", name)
+			}
+			stdinUsed = true
+			name = "standard input"
+			src := StdinKeySource
+			if src == nil {
+				src = os.Stdin
+			}
+			data, err = readKeyData(src)
+		} else {
+			data, err = readKeyFile(path)
+		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if _, ok := k.(*mldsa.PublicKey); !ok {
-			return nil, fmt.Errorf("%s: notary keys must be ML-DSA-87; a %s key is not accepted (--immudb-public-key is the flag for an immudb ECDSA key)", Sanitize(path), keyKind(k))
+		parsed, err := auditverify.ParsePublicKeys(string(data))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		keys = append(keys, k)
+		for _, k := range parsed {
+			if _, ok := k.(*mldsa.PublicKey); !ok {
+				return nil, fmt.Errorf("%s: notary keys must be ML-DSA-87; a %s key is not accepted (--immudb-public-key is the flag for an immudb ECDSA key)", name, keyKind(k))
+			}
+		}
+		keys = append(keys, parsed...)
 	}
 	return keys, nil
 }

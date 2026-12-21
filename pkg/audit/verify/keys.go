@@ -32,11 +32,46 @@ func ParsePublicKey(pemStr string) (interface{}, error) {
 	if block == nil {
 		return nil, errors.New("verify: no PEM block found in public key input")
 	}
-	if block.Type != "PUBLIC KEY" {
-		return nil, fmt.Errorf("verify: unexpected PEM block type %q, want \"PUBLIC KEY\"", block.Type)
-	}
 	if next, _ := pem.Decode(rest); next != nil {
 		return nil, errors.New("verify: public key input contains more than one PEM block")
+	}
+	return parsePublicKeyBlock(block)
+}
+
+// ParsePublicKeys parses a keyring: one or more concatenated PEM-encoded
+// SubjectPublicKeyInfo blocks, the form the notary publishes its current and
+// retired keys in. Every block must be a key [ParsePublicKey] accepts, and
+// nothing but whitespace may follow the last block, so a truncated or damaged
+// file is an error and never a shorter keyring. Pin the result with
+// [NewKeyring], which also rejects anything but ML-DSA-87.
+func ParsePublicKeys(pemStr string) ([]interface{}, error) {
+	var keys []interface{}
+	rest := []byte(pemStr)
+	for {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		k, err := parsePublicKeyBlock(block)
+		if err != nil {
+			return nil, fmt.Errorf("key %d of the keyring: %w", len(keys)+1, err)
+		}
+		keys = append(keys, k)
+		rest = next
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("verify: no PEM block found in public key input")
+	}
+	if len(bytes.TrimSpace(rest)) != 0 {
+		return nil, fmt.Errorf("verify: unexpected data after key %d of the keyring (not a PEM block)", len(keys))
+	}
+	return keys, nil
+}
+
+// parsePublicKeyBlock parses one PEM block into a supported public key.
+func parsePublicKeyBlock(block *pem.Block) (interface{}, error) {
+	if block.Type != "PUBLIC KEY" {
+		return nil, fmt.Errorf("verify: unexpected PEM block type %q, want \"PUBLIC KEY\"", block.Type)
 	}
 	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {

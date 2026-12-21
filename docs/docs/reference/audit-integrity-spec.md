@@ -286,7 +286,7 @@ The reference verifier applies the envelope checks in this order, and names the 
 | `unknown-payload-type` | `payload_type` is neither the root nor the head type, or is not the type the caller accepts. |
 | `signature-count` | The envelope does not carry exactly one signature. |
 | `unspecified-enum` | `Signature.alg` is unspecified or unknown. |
-| `unpinned-key-id` | `key_id` matches no pinned key (rule 1). |
+| `unpinned-key-id` | `key_id` matches no pinned key (rule 1). A verifier SHOULD report a bundle whose only problem is a root that names such a key as *cannot verify* (distinct from tampering: after a key rotation a retired key's roots look like this) and MUST NOT report it as verified. A signature that names no `key_id` is malformed and fails. |
 | `alg-mismatch` | `Signature.alg` disagrees with the key's type (rule 3). Unreachable while ML-DSA-87 is the only algorithm. |
 | `bad-signature` | The signature does not verify over the PAE. |
 | `unknown-format-version` | The payload's `format_version` is not 2 (rule 5). |

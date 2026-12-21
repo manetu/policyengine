@@ -126,7 +126,7 @@ func TestRun_TamperedMerkleProofExitsOne(t *testing.T) {
 	require.Contains(t, stdout, "merkle=FAIL")
 }
 
-func TestRun_RelabelledKeyIDExitsOne(t *testing.T) {
+func TestRun_RelabelledKeyID(t *testing.T) {
 	t.Parallel()
 
 	t.Run("key_id inside the signed root", func(t *testing.T) {
@@ -152,20 +152,25 @@ func TestRun_RelabelledKeyIDExitsOne(t *testing.T) {
 		require.NoError(t, err)
 		b.SignedRoots[batch.RootID] = raw
 		code, stdout, _ := verifyBundle(t, n, b)
-		require.Equal(t, 1, code, stdout)
-		require.Contains(t, stdout, "matches no pinned public key")
-		require.Contains(t, stdout, "Root signature: TAMPERED")
+		// A relabelled signature key_id looks exactly like a root signed by a key
+		// the auditor has not pinned, so it is cannot-verify (exit 4), never a
+		// pass: the output says to treat it as a possible forgery if no rotation
+		// is known.
+		require.Equal(t, 4, code, stdout)
+		require.Contains(t, stdout, "key-id mismatch")
+		require.Contains(t, stdout, "Root signature: CANNOT VERIFY")
+		require.Contains(t, stdout, "RESULT: CANNOT VERIFY (exit 4)")
 	})
 }
 
-func TestRun_WrongPinnedKeyExitsOne(t *testing.T) {
+func TestRun_WrongPinnedKeyIsCannotVerify(t *testing.T) {
 	t.Parallel()
 	_, batch := twoRecordBatch(notaryv1.HashAlgorithm_SHA_384)
 	other := evidencetest.NewNotary(9, notaryv1.HashAlgorithm_SHA_384)
 	code, stdout, _ := verifyBundle(t, other, evidencetest.NewBundle(batch))
-	require.Equal(t, 1, code)
-	require.Contains(t, stdout, "matches no pinned public key")
-	require.Contains(t, stdout, "RESULT: FAILED (exit 1)")
+	require.Equal(t, 4, code, stdout)
+	require.Contains(t, stdout, "key-id mismatch")
+	require.Contains(t, stdout, "RESULT: CANNOT VERIFY (exit 4)")
 }
 
 func TestRun_RepeatedPublicKeyPinsAKeyring(t *testing.T) {
