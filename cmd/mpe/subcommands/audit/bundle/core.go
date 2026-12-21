@@ -34,7 +34,7 @@ var Flags = []cli.Flag{
 	&cli.StringSliceFlag{
 		Name:    "public-key",
 		Aliases: []string{"k"},
-		Usage:   "Path to PEM-encoded ML-DSA-87 notary signing public key (required; ECDSA and Ed25519 notary keys are not accepted). Repeat to pin a keyring (e.g. old + new key across a rotation): each signed root is verified with the pinned key whose id matches its key_id, and a key_id matching no pinned key is exit 1. The signature algorithm in the bundle is informational only; it is derived from the pinned key",
+		Usage:   "Path to a PEM file of ML-DSA-87 notary signing public keys (required; ECDSA and Ed25519 notary keys are not accepted), or - to read it from standard input. The file may hold one key or a whole keyring (several concatenated PEM blocks); repeat the flag to pin more files. Pin every key the notary has used (e.g. old + new key across a rotation): each signed root is verified with the pinned key whose id matches its key_id, and a key_id matching no pinned key is exit 4 (cannot verify, possible key rotation) unless something else is wrong, which is exit 1. The signature algorithm in the bundle is informational only; it is derived from the pinned key",
 	},
 	&cli.StringFlag{
 		Name:  "immudb-public-key",
@@ -77,7 +77,7 @@ func Usage() string {
 	return strings.Join([]string{
 		"Offline-verifies a Manetu audit verification bundle against out-of-band trust roots.",
 		"",
-		"Usage: mpe audit bundle verify --public-key <key.pem> [--public-key <old-key.pem> ...] [--immudb-public-key <key.pem>] [--require-anchor <immudb|s3>] [--require-chain] [--expect-immudb-database <name>] [--expect-s3-bucket <name>] [--max-anchor-delay <span>] [--expect-record-id <id>] [--trusted-now <time>] [<bundle.mpeb> | -]",
+		"Usage: mpe audit bundle verify --public-key <key.pem | keyring.pem | -> [--public-key <old-key.pem> ...] [--immudb-public-key <key.pem>] [--require-anchor <immudb|s3>] [--require-chain] [--expect-immudb-database <name>] [--expect-s3-bucket <name>] [--max-anchor-delay <span>] [--expect-record-id <id>] [--trusted-now <time>] [<bundle.mpeb> | -]",
 		"",
 		"A record is proven by recomputing its leaf hash from the verbatim record bytes",
 		"in the bundle and checking its Merkle inclusion under a signed root; the root",
@@ -107,13 +107,18 @@ func Usage() string {
 		"     other than --expect-immudb-database, or was written outside",
 		"     --max-anchor-delay of its root, or the s3 anchor names a bucket",
 		"     other than --expect-s3-bucket",
+		"  4  cannot verify: a signed root names a key_id that is not in the pinned",
+		"     keyring, and nothing else failed (key-id mismatch, possible key",
+		"     rotation). Pin the retired keys as well and re-run; if no rotation is",
+		"     known to have happened, treat it as a possible forgery. Any other",
+		"     failure, including a forged signature under a pinned key, is exit 1",
 		"  3  bundle parse error, key load error, invalid flag value (including an\n     unrecognized flag), an internal error, or the report could not be written\n     to standard output",
 	}, "\n")
 }
 
 // Execute is the mpe audit bundle verify subcommand's cli.ActionFunc. Unlike other
 // mpe subcommands, verify cannot signal its outcome via a returned error: it
-// needs exit codes 0, 1 and 3 (see Usage), and a non-nil error from an urfave/cli
+// needs exit codes 0, 1, 3 and 4 (see Usage), and a non-nil error from an urfave/cli
 // Action always maps to exit 1 in cmd/mpe/main.go. Execute therefore prints
 // directly to stdout/stderr and exits the process itself; Run below holds
 // the testable logic.
@@ -151,6 +156,16 @@ func run(cmd *cli.Command, stdout, stderr io.Writer) int {
 		return 3
 	}
 
+	// Standard input cannot be both the keyring and the bundle.
+	if bundlePath == "" || bundlePath == "-" {
+		for _, p := range publicKeyPaths {
+			if p == verifyio.StdinKey {
+				mustFprintln(stderr, "Error: --public-key - reads the keyring from standard input, so the bundle must be a file, not standard input")
+				return 3
+			}
+		}
+	}
+
 	pinned, err := verifyio.LoadNotaryKeys(publicKeyPaths)
 	if err != nil {
 		mustFprintf(stderr, "Error: failed to load public key: %v\n", err)
@@ -158,8 +173,9 @@ func run(cmd *cli.Command, stdout, stderr io.Writer) int {
 	}
 	// Always verify through a keyring so every pinned key's id is derived
 	// from the key itself and the bundle's key_id acts as a
-	// selector: a bundle signed under an unpinned key fails (exit 1) instead
-	// of being silently checked against whatever key was supplied.
+	// selector: a bundle signed under an unpinned key is not verified (exit 4,
+	// or 1 if anything else failed) instead of being silently checked against
+	// whatever key was supplied.
 	pubKey, err := auditverify.NewKeyring(pinned...)
 	if err != nil {
 		mustFprintf(stderr, "Error: failed to load public key: %v\n", err)

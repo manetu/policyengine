@@ -101,7 +101,9 @@ and are not compared.
 
 - immudb headers of version 0 or with more than one entry (the vectors in `pkg/audit/verify/testdata/spec-vectors`
   cover version 0 and multi-entry transactions, computed from the specification).
-- Key rotation (a pinned keyring of more than one key) and an unpinned `key_id`.
+- Key rotation (a pinned keyring of more than one key) and an unpinned `key_id`. These are covered by tests
+  that build a rotated chain with fixed-seed test keys (`pkg/audit/verify/unknown_key_test.go`,
+  `cmd/mpe/subcommands/audit/bundle/unknown_key_test.go`), not by a stored golden bundle.
 - A signed head inside a bundle (bundles do not carry heads); a signed head is in
   the primitive vectors.
 

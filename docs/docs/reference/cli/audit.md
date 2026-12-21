@@ -35,13 +35,15 @@ Exit 3 means a configuration, input or infrastructure error for every subcommand
 clean for `bundle verify` and `completeness`; for `bundle inspect` it only means the bundle
 decoded, because `inspect` verifies nothing. Exit 1 is used by `bundle verify` for tamper evidence
 or a failed check (`bundle verify` has no exit 2: a record is either verified by its inclusion proof
-or it is not). `completeness` uses exit 2 for *findings* (the scan found a discrepancy).
+or it is not). `bundle verify` alone uses exit 4 for *cannot verify*: a signed root names a key you
+have not pinned and nothing else is wrong, which is what a key rotation looks like (see
+[Key Rotation](#key-rotation)). `completeness` uses exit 2 for *findings* (the scan found a discrepancy).
 
 An unrecognized flag, or a flag with a missing or invalid value (for example `--require-chain=maybe`),
 is a usage error and exits **3**, never 1, so a script can tell a typo from tampering. `mpe audit`
 with no subcommand prints help and exits 3. So does a bad flag given before the subcommand (`mpe --bogus audit bundle verify`).
 
-An internal error in the verifier (a crash) is reported on stderr and exits **3** as well, never 1 or 2, so a crash can't be read as a clean result or as a verification failure. Treat any exit code outside 0 to 3 as a crash of the verifier.
+An internal error in the verifier (a crash) is reported on stderr and exits **3** as well, never 1 or 2, so a crash can't be read as a clean result or as a verification failure. Treat any other exit code (anything outside 0 to 3, or 4 from a command other than `bundle verify`) as a crash of the verifier.
 
 See [Key terms](#key-terms) for the vocabulary used on this page. The rules these commands implement are specified in the [Audit Integrity Specification](/reference/audit-integrity-spec).
 
@@ -124,7 +126,7 @@ from either would let an adversary supply their own key alongside a forged proof
 
 | Option | Alias | Description | Required |
 |--------|-------|-------------|----------|
-| `--public-key` | `-k` | Path to PEM-encoded notary signing public key. **Repeat** to pin a keyring (e.g. the retired and the current key across a rotation) — see [Key Rotation](#key-rotation) | Yes |
+| `--public-key` | `-k` | Path to a PEM file of notary signing public keys, or `-` to read it from standard input. The file may hold one key or a whole **keyring** (several concatenated PEM blocks); **repeat** the flag to pin more files. Pin every key the notary has used (e.g. the retired and the current key across a rotation) — see [Key Rotation](#key-rotation) | Yes |
 | `--immudb-public-key` |  | Path to PEM-encoded immudb server public key (out-of-band trust root for immudb anchor validation) | No |
 | `--require-anchor` | `-a` | The anchor type (`immudb` or `s3`) that must be present and verifiable; that anchor entirely absent from the bundle, or (immudb only) present without its corresponding public-key flag, fails closed. A root is anchored to exactly one backend, so requiring both types together is rejected outright (exit 3). | No |
 | `--require-chain` | `-c` | Treat a root whose predecessor is not embedded in the bundle (`Chain continuity: CAVEAT`) as a failure (exit 1) instead of a warning. See [Strict Chain Checking](#strict-chain-checking) | No |
@@ -175,12 +177,27 @@ mpe audit bundle verify \
 
 #### Key Rotation
 
-`--public-key` may be given more than once to pin a **keyring** (a path containing a comma cannot be given here: the flag splits its value on commas, so repeat the flag instead). The verifier computes each pinned
+`--public-key` may be given more than once to pin a **keyring** (a path containing a comma cannot be given here: the flag splits its value on commas, so repeat the flag instead). A single file may also hold several concatenated PEM blocks, which is how the notary publishes its current and retired keys together, and `-k -` reads such a keyring from standard input. A damaged or truncated block is a key-load error (exit 3), never a shorter keyring. The verifier computes each pinned
 key's id itself — the first 16 hex characters of the SHA-384 of its DER-encoded SubjectPublicKeyInfo,
 the same derivation the notary uses — and verifies every signed root (including an embedded predecessor
-root) with the pinned key whose id matches the envelope's `key_id`. A root whose key id is missing, or
-matches no pinned key, **fails closed** (exit 1) with a detail naming the pinned ids, rather than being
-silently checked against whichever key was supplied.
+root) with the pinned key whose id matches the envelope's `key_id`. A root is never checked against
+whichever key happened to be supplied. A root whose key id is missing is malformed and **fails closed**
+(exit 1). A root that names a key id matching no pinned key is **cannot verify**, not tampering: after a
+rotation the retired key's roots look exactly like this until the retired key is pinned too. When that
+is the only thing wrong, the command exits **4** and prints
+
+```text
+Root signature: CANNOT VERIFY (key-id mismatch, possible key rotation)
+  key-id mismatch: cannot verify root <root_id>, signed by key <key_id>, which is not in your pinned keyring (pinned: <ids>). This may be a normal key rotation: ...
+  Key ids this bundle needs: <key_id>
+```
+
+listing every key id the bundle needs. Fetch the notary's whole keyring and pin it, then run again; if no
+rotation is known to have happened, treat exit 4 as a possible forgery and investigate. Exit 4 never means
+verified: any other failure, including a forged signature under a *pinned* key, a tampered record or a
+failed anchor, still exits 1, whether or not an unpinned key is also present. A record under a root you
+could not check is reported `CANNOT VERIFY`, never `TAMPERED`, and `--require-chain` does not turn an
+unpinned predecessor root into a failure.
 
 `key_id` is a selector, never evidence: it is also signed inside the root payload, and the payload's
 `key_id` must equal the envelope's. `Signature.alg` in the bundle is informational: the algorithm is
@@ -220,8 +237,9 @@ the live-server trust this command is designed to avoid.
 | Code | Description |
 |------|-------------|
 | 0 | All bundled records `VERIFIED` (this never means the bundle is *complete* — see [Output](#output)) |
-| 1 | Tamper evidence or a failed check. Any of:<br/>• tampering detected (a recomputed leaf hash, Merkle inclusion proof or signed root does not match)<br/>• an anchor's proof was invalid (when its public-key flag was supplied), or an immudb anchor was written more than `--max-anchor-delay` after its root was sealed, or before it<br/>• a `--require-anchor` type was absent from the bundle or present without its public-key flag<br/>• the root hash-chain link failed to verify, or two roots name the same predecessor (a fork), or `--require-chain` was given and a root's predecessor is not embedded<br/>• the retention policy of any root could not be evaluated (an unspecified mode or an unparsable duration)<br/>• a root's `key_id` matched no pinned key, or an envelope signature's `alg` disagrees with the pinned key type<br/>• an unknown `format_version`, an `*_UNSPECIFIED` value, or `hash_alg` mixed within the bundle<br/>• a root's `root_id` is not the id recomputed from that root's signed fields, or differs from the `root_id` signed into it, or the root chain ordering rules were violated<br/>• the same record id appears with different leaf hashes (the same id and leaf hash is reported as informational), or the declared `requested_ids` do not match the bundled records |
+| 1 | Tamper evidence or a failed check. Any of:<br/>• tampering detected (a recomputed leaf hash, Merkle inclusion proof or signed root does not match)<br/>• an anchor's proof was invalid (when its public-key flag was supplied), or an immudb anchor was written more than `--max-anchor-delay` after its root was sealed, or before it<br/>• a `--require-anchor` type was absent from the bundle or present without its public-key flag<br/>• the root hash-chain link failed to verify, or two roots name the same predecessor (a fork), or `--require-chain` was given and a root's predecessor is not embedded<br/>• the retention policy of any root could not be evaluated (an unspecified mode or an unparsable duration)<br/>• an envelope signature's `alg` disagrees with the pinned key type, or a signature names no `key_id` (a root that names a key you have not pinned is exit 4, unless something else also failed)<br/>• an unknown `format_version`, an `*_UNSPECIFIED` value, or `hash_alg` mixed within the bundle<br/>• a root's `root_id` is not the id recomputed from that root's signed fields, or differs from the `root_id` signed into it, or the root chain ordering rules were violated<br/>• the same record id appears with different leaf hashes (the same id and leaf hash is reported as informational), or the declared `requested_ids` do not match the bundled records |
 | 3 | Bundle parse error, key load error, invalid flag value, an internal error in the verifier, or the report could not be written to standard output (for example a full disk), which turns a would-be exit 0 into exit 3 |
+| 4 | **Cannot verify: unknown signing key.** A signed root names a `key_id` that is not in your pinned keyring and **nothing else failed** (usually a key rotation; see [Key Rotation](#key-rotation)). Pin the retired keys as well and run again; if no rotation is known, treat it as a possible forgery. Any other failure still exits 1 |
 
 ### Output
 
@@ -278,11 +296,14 @@ bundle verify` can print, and whether each one affects the exit code:
 | Line | Meaning | Affects exit code? |
 |------|---------|---------------------|
 | `Root <id>: VERIFIED (key_id ..., hash ..., partition ..., seq a-b, N leaves)` | A signed root's envelope verified under a pinned key, its id was recomputed correctly, and its digest lengths match its `hash_alg` | — |
-| `Root <id>: FAILED — <detail>` | A signed root envelope was rejected (`unpinned-key-id`, `bad-signature`, `alg-mismatch`, `key-id-mismatch`, `unknown-format-version`, ...; see the [spec](/reference/audit-integrity-spec#verifier-rules)) | Yes — forces exit 1 |
+| `Root <id>: FAILED — <detail>` | A signed root envelope was rejected (`bad-signature`, `alg-mismatch`, `key-id-mismatch`, `unknown-format-version`, a signature with no `key_id`, ...; see the [spec](/reference/audit-integrity-spec#verifier-rules)) | Yes — forces exit 1 |
+| `Root <id>: CANNOT VERIFY — signed by key_id <key_id>, which is not in the pinned keyring` | The root's signature names a key you have not pinned (see [Key Rotation](#key-rotation)) | Exit 4 if nothing else failed; exit 1 if anything else did |
+| `Record <id>: CANNOT VERIFY (...)` | The record sits under a root signed by an unpinned key, so its inclusion could not be checked. It is not evidence of tampering | Exit 4 if nothing else failed |
 | `Record <id>: VERIFIED (...)` | Leaf hash recomputed from `record_pb`, `record_id` bound to the embedded `metadata.id`, and Merkle inclusion under the signed root all passed | Contributes to the overall verdict |
 | `Record <id>: TAMPERED (...)` | Leaf hash, id binding, root lookup, `hash_alg` agreement or Merkle inclusion failed | Yes — forces exit 1 |
 | `Root signature: OK` | Every signed root verified | — |
 | `Root signature: TAMPERED (a signed root failed verification)` | A signed root failed (see the `Root ... FAILED` lines) or its id was wrong | Yes — forces exit 1 |
+| `Root signature: CANNOT VERIFY (key-id mismatch, possible key rotation)` | A signed root names a key you have not pinned and no root failed for any other reason. The `key-id mismatch:` lines that follow name each root and key id, list **every key id the bundle needs**, and say what to do | Exit 4 if nothing else failed |
 | `Root signature: MISSING (...)` | The bundle carries no `signed_roots` at all, so the records have nothing to be verified against | Yes — forces exit 1 |
 | `Root id: FAIL — ...` | A root is filed under an id that its signed fields do not produce, or the id cannot be recomputed | Yes — forces exit 1 |
 | `Hash algorithm: <alg>` / `Hash algorithm: FAIL — ...` | The algorithm in use / `hash_alg` is mixed within the bundle (spec rule 6) | `FAIL` forces exit 1 |
@@ -300,7 +321,7 @@ bundle verify` can print, and whether each one affects the exit code:
 | `All N bundled records verified` / `Bundle NOT fully verified: k of N ...` / `Bundle contains no records — nothing verified` | Roll-up of the per-record results; never a completeness claim | Mirrors, but does not itself set, the exit code |
 | `Note: a bundle does not prove completeness ...` | Always printed; points at `audit completeness` | — |
 | `Anchoring: NOT ANCHORED — ...` | Printed before `RESULT:` on a clean run with no verified immudb anchor | — |
-| `RESULT: OK (exit 0)` / `RESULT: FAILED (exit N)` | The single verdict line to parse in scripts | Always equals the process exit code |
+| `RESULT: OK (exit 0)` / `RESULT: CANNOT VERIFY (exit 4)` / `RESULT: FAILED (exit N)` | The single verdict line to parse in scripts | Always equals the process exit code |
 | `Anchor verification commands: ...` | Independent cross-check commands, printed **after** `RESULT:` | — |
 
 For a set bundle the anchor line summarizes one tier across every root and has five states, so a

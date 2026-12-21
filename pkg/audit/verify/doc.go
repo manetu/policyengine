@@ -92,8 +92,12 @@
 // # Entry point
 //
 // Decode a bundle with [DecodeBundle], parse the notary's public key(s) with
-// [ParsePublicKey], pin them with [NewKeyring], and call [VerifyBundle], which
-// requires the keyring: a root whose key_id matches no pinned key fails closed.
+// [ParsePublicKey] (or [ParsePublicKeys] for a whole keyring file), pin them with [NewKeyring], and call [VerifyBundle], which
+// requires the keyring: a root whose key_id matches no pinned key is never
+// checked against another key. It is reported as unverifiable (StatusUnverifiable,
+// KeyIDMismatch, ExitUnknownKey) when that is the only problem, because after a
+// key rotation a retired key's roots look exactly like this, and any other
+// failure still wins.
 // Pin the immudb server key separately in Options.ImmudbPublicKey (a single
 // key, not a keyring).
 package verify

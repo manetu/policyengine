@@ -167,6 +167,7 @@ func TestRootEnvelopeRules(t *testing.T) {
 		{"unknown signature alg", n.EnvelopeWith(RootPayloadType, mustPayload(t, batch.Root), notaryv1.SignatureAlgorithm(99), n.KeyID), FailUnspecifiedEnum},
 		{"relabelled envelope key_id", n.EnvelopeWith(RootPayloadType, mustPayload(t, batch.Root), notaryv1.SignatureAlgorithm_ML_DSA_87, "0123456789abcdef"), FailUnpinnedKeyID},
 		{"unpinned signer", other.SignRoot(proto.Clone(batch.Root).(*notaryv1.SignedRoot)), FailUnpinnedKeyID},
+		{"signature without a key_id", n.EnvelopeWith(RootPayloadType, mustPayload(t, batch.Root), notaryv1.SignatureAlgorithm_ML_DSA_87, ""), FailUnpinnedKeyID},
 		{"payload key_id differs", mkRoot(func(r *notaryv1.SignedRoot) { r.KeyId = "ffffffffffffffff" }), FailKeyIDMismatch},
 		{"unknown format_version", mkRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 3 }), FailUnknownFormatVersion},
 		{"legacy format_version 1", mkRoot(func(r *notaryv1.SignedRoot) { r.FormatVersion = 1 }), FailUnknownFormatVersion},
@@ -187,11 +188,27 @@ func TestRootEnvelopeRules(t *testing.T) {
 			b := evidencetest.NewBundle(batch)
 			b.SignedRoots[batch.RootID] = c.env
 			res := run(t, n, b, Options{})
-			assert.Equal(t, 1, res.ExitCode)
 			assert.False(t, res.RootSigOK)
+			if unknownKey[c.name] {
+				// A named key the auditor has not pinned is cannot-verify (exit 4),
+				// never tampering: see unknown_key_test.go.
+				assert.Equal(t, ExitUnknownKey, res.ExitCode)
+				require.NotNil(t, res.KeyMismatch)
+				for _, r := range res.Records {
+					assert.Equal(t, StatusUnverifiable, r.Status)
+				}
+				return
+			}
+			assert.Equal(t, 1, res.ExitCode)
+			assert.Nil(t, res.KeyMismatch)
 		})
 	}
 }
+
+// unknownKey names the TestRootEnvelopeRules cases whose only fault is a signature
+// key_id that no pinned key matches. A signature that names no key_id at all is
+// malformed, not a rotation, and stays exit 1.
+var unknownKey = map[string]bool{"relabelled envelope key_id": true, "unpinned signer": true}
 
 func mustPayload(t *testing.T, m proto.Message) []byte {
 	t.Helper()

@@ -97,7 +97,7 @@ For every entry of `signed_roots`, decode the value as a `SignedEnvelope` and ap
 
 Then check that the `signed_roots` key is the [`root_id`](/reference/audit-integrity-spec#root-id) recomputed from the signed root's `hash_alg`, kind, `partition`, `from_seq` and `to_seq`, and that `root_hash` (and `prev_root_hash`, when `prev_root_id` is set) are exactly `digest-len(hash_alg)` bytes.
 
-A bundle with no signed roots at all has nothing to verify its records against, and fails. A root whose `key_id` matches no pinned key fails closed: it is never checked against whichever key happened to be supplied. `mpe audit bundle verify` accepts `--public-key` more than once to pin a keyring (for example the retired and the current notary key across a rotation).
+A bundle with no signed roots at all has nothing to verify its records against, and fails. A root whose `key_id` is missing fails closed, and one whose `key_id` matches no pinned key is never checked against whichever key happened to be supplied: it is reported as *cannot verify* and `mpe audit bundle verify` exits 4 (not 1) when nothing else failed, because after a key rotation the retired key's roots look exactly like this. Any other failure still exits 1, and exit 4 is never a pass. `mpe audit bundle verify` accepts `--public-key` more than once to pin a keyring (for example the retired and the current notary key across a rotation).
 
 ### Step 2: No mixed hash algorithms
 

@@ -26,7 +26,19 @@ type IntegrityStatus string
 const (
 	StatusVerified IntegrityStatus = "verified"
 	StatusTampered IntegrityStatus = "tampered"
+	// StatusUnverifiable means the record could not be checked because the
+	// signed root it sits under was signed by a key that is not pinned (see
+	// [KeyIDMismatch]). It is not evidence of tampering: after a key rotation
+	// the retired key's roots look exactly like this until that key is pinned.
+	StatusUnverifiable IntegrityStatus = "unverifiable"
 )
+
+// ExitUnknownKey is [Result.ExitCode] when the only thing that stopped the
+// bundle verifying is that a signed root names a key that is not pinned. Any
+// other failure, including a bad signature under a pinned key, is exit 1, so 4
+// is returned only when nothing else is wrong. It is the process exit code of
+// `mpe audit bundle verify` as well.
+const ExitUnknownKey = 4
 
 // ChainStatus is the outcome of the root-chain check.
 type ChainStatus string
@@ -66,6 +78,36 @@ type RecordResult struct {
 	LeafHash  []byte
 	Partition uint32
 	Offset    int64
+}
+
+// UnpinnedRoot is a signed root whose envelope names a key_id that is not in the
+// pinned keyring.
+type UnpinnedRoot struct {
+	RootID string
+	// KeyID is the key_id the root's signature names, clipped for display.
+	KeyID string
+}
+
+// KeyIDMismatch describes a bundle that could not be fully verified only
+// because some signed roots name keys that are not pinned. It usually means a
+// key rotation: pin the retired keys as well and verify again. It is also what a
+// root signed by a key the auditor has never seen looks like, so it is a prompt
+// to investigate, not a clean result. Roots and key ids come from the bundle and
+// are untrusted display data: sanitise them before printing.
+type KeyIDMismatch struct {
+	// Roots lists every root that names an unpinned key, sorted by root id.
+	Roots []UnpinnedRoot
+	// NeededKeyIDs are the distinct key ids the bundle needs and the keyring
+	// lacks, sorted.
+	NeededKeyIDs []string
+	// PinnedKeyIDs are the key ids that were pinned, sorted.
+	PinnedKeyIDs []string
+	// VerifiedRecords is how many bundled records verified.
+	VerifiedRecords int
+	// ExpectedRecordVerified is set only when Options.ExpectedRecordID was
+	// given, and says whether a verified record embeds that id. When it is true
+	// the requested record itself is proven and only a root it chains to is not.
+	ExpectedRecordVerified *bool
 }
 
 // DuplicatePosition is one place a duplicated record id appears.
@@ -178,8 +220,9 @@ func (c AnchorCounts) Detail() string {
 // Result is the outcome of [VerifyBundle].
 type Result struct {
 	// ExitCode is the process exit code of `mpe` bundle verification: 0 =
-	// complete and verified, 1 = tampered or failed. Informational findings
-	// (identical duplicate ids) never change it.
+	// complete and verified, 1 = tampered or failed, [ExitUnknownKey] (4) = not
+	// verified only because a signed root names an unpinned key. Informational
+	// findings (identical duplicate ids) never change it.
 	ExitCode int
 	Records  []RecordResult
 	// DistinctRecords is the number of distinct non-empty record ids in
@@ -210,6 +253,8 @@ type Result struct {
 	// retention policy could not be evaluated; callers must treat nil as a
 	// failure.
 	FloorOK *bool
+	// KeyMismatch is set exactly when ExitCode is [ExitUnknownKey].
+	KeyMismatch *KeyIDMismatch
 	// SetStatus and ExitCode are two views of one verdict: SetComplete if and
 	// only if ExitCode is 0.
 	SetStatus SetStatus
@@ -273,6 +318,13 @@ func (r Result) Informational() []DuplicateID {
 
 func tamper(detail string) (IntegrityStatus, string) { return StatusTampered, detail }
 
+// isUnpinnedKey reports whether ef is a root signed under a key_id the auditor
+// could pin: the signature named one and no pinned key matches. A signature with
+// no key_id at all is malformed, not a rotation, and stays a failure.
+func isUnpinnedKey(ef *EnvelopeError) bool {
+	return ef != nil && ef.Kind == FailUnpinnedKeyID && ef.KeyID != ""
+}
+
 // verifyRecord checks one bundled record against the verified roots (everything
 // except the cross-record duplicate rule).
 func verifyRecord(rec *notaryv1.BundledRecord, roots map[string]*VerifiedEnvelope, rootFailures map[string]*EnvelopeError) RecordResult {
@@ -310,6 +362,11 @@ func verifyRecord(rec *notaryv1.BundledRecord, roots map[string]*VerifiedEnvelop
 	root, ok := roots[rec.GetRootId()]
 	if !ok {
 		if ef, failed := rootFailures[rec.GetRootId()]; failed {
+			if isUnpinnedKey(ef) {
+				rr.Status = StatusUnverifiable
+				rr.Detail = "cannot verify: the record's signed root was signed by a key that is not in the pinned keyring (key-id mismatch, possible key rotation)"
+				return rr
+			}
 			return fail("the record's signed root was rejected: " + ef.Error())
 		}
 		return fail(fmt.Sprintf("the record's root %q is not among the bundle's signed roots", clip(rec.GetRootId())))
@@ -415,8 +472,8 @@ func orderedRoots(roots map[string]*VerifiedEnvelope) []string {
 	return ids
 }
 
-func verifyChain(order []string, roots map[string]*VerifiedEnvelope, requireChain bool) (ChainStatus, string) {
-	hardFail, caveat := false, false
+func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned map[string]bool, requireChain bool) (ChainStatus, string) {
+	hardFail, caveat, unpinnedPrev := false, false, false
 	firstFail := ""
 	fail := func(id, why string) {
 		if !hardFail {
@@ -441,7 +498,15 @@ func verifyChain(order []string, roots map[string]*VerifiedEnvelope, requireChai
 		}
 		prev, ok := roots[prevID]
 		if !ok {
-			caveat = true
+			if unpinned[prevID] {
+				// The predecessor IS in the bundle, signed by a key that is not
+				// pinned. Pinning that key is what checks the link, so
+				// RequireChain must not turn this into a failure: the outcome is
+				// reported as an unknown key (exit 4), not as tampering.
+				unpinnedPrev = true
+			} else {
+				caveat = true
+			}
 			continue
 		}
 		why := ""
@@ -464,6 +529,10 @@ func verifyChain(order []string, roots map[string]*VerifiedEnvelope, requireChai
 		return ChainFailed, "Options.RequireChain: a root's predecessor is not embedded in this bundle"
 	case caveat:
 		return ChainCaveat, "a root's predecessor is outside this bundle; its link cannot be checked offline"
+	case unpinnedPrev:
+		return ChainCaveat, "a root's predecessor is signed by a key you did not pin; its link cannot be checked until that key is pinned"
+	case len(order) == 0 && len(unpinned) > 0:
+		return ChainCaveat, "no root is signed by a pinned key, so no chain links could be checked"
 	case len(order) == 0:
 		return ChainOK, "no signed roots in the bundle, so there are no links to check"
 	default:
@@ -591,6 +660,17 @@ func VerifyBundle(bundle *notaryv1.VerificationBundle, keys *Keyring, trustedNow
 	sort.Strings(res.RootIDMismatches)
 	res.RootSigMissing = len(bundle.GetSignedRoots()) == 0
 	rootsOK := !res.RootSigMissing && len(res.RootFailures) == 0 && len(res.RootIDMismatches) == 0
+	// A root signed by a key that is not pinned is not tampering evidence (after
+	// a key rotation it is what every retired-key root looks like), so it is
+	// told apart from the hard failures: if it is the only thing wrong the
+	// verdict is ExitUnknownKey, and any hard failure still wins.
+	unpinned := map[string]bool{}
+	for id, ef := range res.RootFailures {
+		if isUnpinnedKey(ef) {
+			unpinned[id] = true
+		}
+	}
+	hardRootsOK := !res.RootSigMissing && len(res.RootFailures) == len(unpinned) && len(res.RootIDMismatches) == 0
 
 	// Rule 6: no hash_alg mixing across roots and records.
 	algs := map[notaryv1.HashAlgorithm]bool{}
@@ -641,15 +721,22 @@ func VerifyBundle(bundle *notaryv1.VerificationBundle, keys *Keyring, trustedNow
 		}
 	}
 
-	// The auditor's expected record.
+	// The auditor's expected record. One that is present but sits under a root
+	// signed by an unpinned key is cannot-verify, not missing.
+	expectedVerified, expectedUnverifiable := false, false
 	if opts.ExpectedRecordID != "" {
-		found := false
 		for i, r := range res.Records {
-			if r.Status == StatusVerified && EmbeddedRecordID(bundle.GetRecords()[i].GetRecordPb()) == opts.ExpectedRecordID {
-				found = true
+			if EmbeddedRecordID(bundle.GetRecords()[i].GetRecordPb()) != opts.ExpectedRecordID {
+				continue
+			}
+			switch r.Status {
+			case StatusVerified:
+				expectedVerified = true
+			case StatusUnverifiable:
+				expectedUnverifiable = true
 			}
 		}
-		res.ExpectedRecordMissing = !found
+		res.ExpectedRecordMissing = !expectedVerified && !expectedUnverifiable
 	}
 
 	// requested_ids (unsigned): repeated entries are their own finding.
@@ -680,7 +767,7 @@ func VerifyBundle(bundle *notaryv1.VerificationBundle, keys *Keyring, trustedNow
 
 	// Chain, retention floor and anchors.
 	order := orderedRoots(res.Roots)
-	res.ChainStatus, res.ChainDetail = verifyChain(order, res.Roots, opts.RequireChain)
+	res.ChainStatus, res.ChainDetail = verifyChain(order, res.Roots, unpinned, opts.RequireChain)
 	if len(order) == 0 {
 		t := true
 		res.FloorOK = &t
@@ -772,14 +859,57 @@ func VerifyBundle(bundle *notaryv1.VerificationBundle, keys *Keyring, trustedNow
 
 	// One verdict drives both fields, so SetStatus and ExitCode cannot disagree.
 	// A bundle with no records asserts nothing and is never complete.
-	failed := !allVerified || !res.RootSigOK || res.HashAlgProblem != "" || anchorFail ||
+	anyTampered := false
+	verifiedRecords := 0
+	for _, r := range res.Records {
+		switch r.Status {
+		case StatusTampered:
+			anyTampered = true
+		case StatusVerified:
+			verifiedRecords++
+		}
+	}
+	// hardFailed is everything that means "failed" other than a root signed by an
+	// unpinned key. Such a root only ever makes a record unverifiable (never
+	// tampered), so with no hard failure the bundle is either complete or has
+	// nothing wrong but the missing key.
+	hardFailed := anyTampered || !hardRootsOK || len(res.Records) == 0 ||
+		res.HashAlgProblem != "" || anchorFail ||
 		len(res.Conflicts()) > 0 || res.ExpectedRecordMissing ||
 		res.ChainStatus == ChainFailed || res.FloorOK == nil ||
 		len(res.DuplicateRequested) > 0 || len(res.MissingRequested) > 0 || len(res.Unrequested) > 0
-	if failed {
-		res.SetStatus, res.ExitCode = SetIncomplete, 1
-	} else {
+	failed := hardFailed || !allVerified || !res.RootSigOK
+	switch {
+	case !failed:
 		res.SetStatus, res.ExitCode = SetComplete, 0
+	case !hardFailed && len(unpinned) > 0:
+		res.SetStatus, res.ExitCode = SetIncomplete, ExitUnknownKey
+		res.KeyMismatch = keyMismatch(keys, res.RootFailures, unpinned, verifiedRecords, opts.ExpectedRecordID != "", expectedVerified)
+	default:
+		res.SetStatus, res.ExitCode = SetIncomplete, 1
 	}
 	return res, nil
+}
+
+// keyMismatch builds the [KeyIDMismatch] for the roots in unpinned.
+func keyMismatch(keys *Keyring, failures map[string]*EnvelopeError, unpinned map[string]bool, verifiedRecords int, expectedGiven, expectedVerified bool) *KeyIDMismatch {
+	km := &KeyIDMismatch{PinnedKeyIDs: keys.IDs(), VerifiedRecords: verifiedRecords}
+	needed := map[string]bool{}
+	ids := make([]string, 0, len(unpinned))
+	for id := range unpinned {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		km.Roots = append(km.Roots, UnpinnedRoot{RootID: id, KeyID: failures[id].KeyID})
+		needed[failures[id].KeyID] = true
+	}
+	for k := range needed {
+		km.NeededKeyIDs = append(km.NeededKeyIDs, k)
+	}
+	sort.Strings(km.NeededKeyIDs)
+	if expectedGiven {
+		km.ExpectedRecordVerified = &expectedVerified
+	}
+	return km
 }

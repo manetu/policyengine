@@ -49,6 +49,8 @@ func statusLabel(status auditverify.IntegrityStatus) string {
 		return "VERIFIED"
 	case auditverify.StatusTampered:
 		return "TAMPERED"
+	case auditverify.StatusUnverifiable:
+		return "CANNOT VERIFY"
 	default:
 		return string(status)
 	}
@@ -183,13 +185,15 @@ func immudbAnchored(result auditverify.Result) bool {
 
 // verdictLine renders the single, unambiguous trailing summary line for
 // exitCode, following auditverify.Result.ExitCode's convention (0 = complete
-// and verified, 1 = tampered or failed). Any
-// other value (not currently produced by VerifyBundle) falls back to the generic
-// FAILED wording rather than silently omitting a verdict.
+// and verified, 1 = tampered or failed, 4 = cannot verify because a root names an
+// unpinned key). Any other value (not currently produced by VerifyBundle) falls
+// back to the generic FAILED wording rather than silently omitting a verdict.
 func verdictLine(exitCode int) string {
 	switch exitCode {
 	case 0:
 		return fmt.Sprintf("RESULT: OK (exit %d)", exitCode)
+	case auditverify.ExitUnknownKey:
+		return fmt.Sprintf("RESULT: CANNOT VERIFY (exit %d)", exitCode)
 	default:
 		return fmt.Sprintf("RESULT: FAILED (exit %d)", exitCode)
 	}
@@ -211,6 +215,51 @@ func printAnchorCounts(w io.Writer, name string, c auditverify.AnchorCounts) {
 	mustFprintf(w, "%s anchor: %s — %s\n", name, state, c.Detail())
 }
 
+// unpinnedRoots maps the id of every root signed under a key the auditor has
+// not pinned to the key_id it names. A signature that names no key_id is
+// malformed, not a rotation, and is not in the map.
+func unpinnedRoots(result auditverify.Result) map[string]string {
+	out := map[string]string{}
+	for id, ef := range result.RootFailures {
+		if ef != nil && ef.Kind == auditverify.FailUnpinnedKeyID && ef.KeyID != "" {
+			out[id] = ef.KeyID
+		}
+	}
+	return out
+}
+
+// maxMismatchRoots bounds how many unpinned roots are spelled out: a bundle
+// controls how many roots it carries, and every key id that matters is also
+// listed once in "Key ids this bundle needs".
+const maxMismatchRoots = 10
+
+// printKeyMismatch explains an exit-4 result: which roots could not be verified,
+// which keys the bundle needs, what was pinned, and what to do about it. The
+// wording matches the bundled verifier in the Manetu service. Ids come from the
+// bundle and are sanitised.
+func printKeyMismatch(w io.Writer, km auditverify.KeyIDMismatch) {
+	pinned := joinSanitized(km.PinnedKeyIDs)
+	for i, r := range km.Roots {
+		if i == maxMismatchRoots {
+			mustFprintf(w, "  (and %d more %s signed by keys that are not pinned)\n", len(km.Roots)-i, plural(len(km.Roots)-i, "root", "roots"))
+			break
+		}
+		mustFprintf(w, "  key-id mismatch: cannot verify root %s, signed by key %s, which is not in your pinned keyring (pinned: %s). "+
+			"This may be a normal key rotation: obtain the retired keys (the notary's published keyring, for example GET /api/v1/notary/public-keys?format=pem) "+
+			"and re-run with --public-key for each, or once with the concatenated PEM. "+
+			"If no rotation is known to have happened, treat this as a possible forgery.\n",
+			verifyio.Sanitize(r.RootID), verifyio.Sanitize(r.KeyID), pinned)
+	}
+	mustFprintf(w, "  Key ids this bundle needs: %s\n", joinSanitized(km.NeededKeyIDs))
+	switch {
+	case km.ExpectedRecordVerified != nil && *km.ExpectedRecordVerified:
+		mustFprintln(w, "  The record you asked for (--expect-record-id) itself verified; only a root it chains to, signed by an unpinned key, is unproven.")
+	case km.VerifiedRecords > 0:
+		mustFprintf(w, "  %d bundled %s verified; the rest sit under a root signed by an unpinned key.\n",
+			km.VerifiedRecords, plural(km.VerifiedRecords, "record", "records"))
+	}
+}
+
 // printResult prints result to w. The output format is documented in
 // docs/docs/reference/cli/audit.md ("Output Lines"); script on the RESULT line
 // and the exit code, not on the wording of the other lines.
@@ -227,7 +276,12 @@ func printResult(w io.Writer, result auditverify.Result) {
 		failedIDs = append(failedIDs, id)
 	}
 	sort.Strings(failedIDs)
+	unpinned := unpinnedRoots(result)
 	for _, id := range failedIDs {
+		if keyID, ok := unpinned[id]; ok {
+			mustFprintf(w, "Root %s: CANNOT VERIFY — signed by key_id %s, which is not in the pinned keyring\n", verifyio.Sanitize(id), verifyio.Sanitize(keyID))
+			continue
+		}
 		mustFprintf(w, "Root %s: FAILED — %s\n", verifyio.Sanitize(id), cliDetail(result.RootFailures[id].Error()))
 	}
 
@@ -242,8 +296,13 @@ func printResult(w io.Writer, result auditverify.Result) {
 	switch {
 	case result.RootSigMissing:
 		mustFprintln(w, "Root signature: MISSING (bundle carries no signed roots; nothing to verify the records against)")
-	case len(result.RootFailures) > 0 || len(result.RootIDMismatches) > 0:
+	case len(result.RootFailures) > len(unpinned) || len(result.RootIDMismatches) > 0:
 		mustFprintln(w, "Root signature: TAMPERED (a signed root failed verification)")
+	case len(unpinned) > 0:
+		mustFprintln(w, "Root signature: CANNOT VERIFY (key-id mismatch, possible key rotation)")
+		if result.KeyMismatch != nil {
+			printKeyMismatch(w, *result.KeyMismatch)
+		}
 	default:
 		mustFprintln(w, "Root signature: OK")
 	}
