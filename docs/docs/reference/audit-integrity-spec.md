@@ -636,6 +636,12 @@ is *consistent* with the bundle; it does not show that the object exists, becaus
 genuine root. Only fetching the object does that (the completeness scan does). A verifier therefore reports a passing
 offline check as **consistent**, never as verified.
 
+Because an offline check can never show existence, a verifier SHOULD NOT let it satisfy a *required* s3 anchor by itself:
+whoever builds a bundle can attach a consistent anchor to an object that was never written. `mpe audit bundle verify`
+therefore exits 1 for a required s3 anchor that is only consistent, unless the auditor passes
+`--accept-s3-consistency-only` to say they will confirm existence another way (the printed fetch command, or the
+completeness scan). The flag accepts consistency and nothing less: an absent anchor or one that does not bind still fails.
+
 ### What the notary writes
 
 | Object | Key | Body | Lock |

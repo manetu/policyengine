@@ -67,8 +67,12 @@
 //
 // A pass of the S3 check is reported as AnchorConsistent, not
 // AnchorVerified: it shows that the s3 reference matches the bundle's own signed
-// root, not that the S3 object exists, because S3 is never contacted.
-// RequireAnchor.S3 therefore requires a present, consistent reference only.
+// root, not that the S3 object exists, because S3 is never contacted. Whoever
+// builds a bundle can therefore attach a consistent s3 anchor to an object that
+// was never written, so a REQUIRED s3 anchor (RequireAnchor.S3, or
+// ExpectedS3Bucket, which implies it) that is only consistent fails unless
+// Options.AcceptS3ConsistencyOnly says the caller will confirm existence
+// another way, with the fetch command the result carries.
 //
 // # What a bundle cannot show
 //

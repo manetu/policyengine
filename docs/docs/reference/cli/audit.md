@@ -128,10 +128,11 @@ from either would let an adversary supply their own key alongside a forged proof
 |--------|-------|-------------|----------|
 | `--public-key` | `-k` | Path to a PEM file of notary signing public keys, or `-` to read it from standard input. The file may hold one key or a whole **keyring** (several concatenated PEM blocks); **repeat** the flag to pin more files. Pin every key the notary has used (e.g. the retired and the current key across a rotation) — see [Key Rotation](#key-rotation) | Yes |
 | `--immudb-public-key` |  | Path to PEM-encoded immudb server public key (out-of-band trust root for immudb anchor validation) | No |
-| `--require-anchor` | `-a` | The anchor type (`immudb` or `s3`) that must be present and verifiable; that anchor entirely absent from the bundle, or (immudb only) present without its corresponding public-key flag, fails closed. A root is anchored to exactly one backend, so requiring both types together is rejected outright (exit 3). | No |
+| `--require-anchor` | `-a` | The anchor type (`immudb` or `s3`) that must be present and verifiable; that anchor entirely absent from the bundle, or (immudb only) present without its corresponding public-key flag, fails closed. A root is anchored to exactly one backend, so requiring both types together is rejected outright (exit 3). A required **s3** anchor is checked offline only, so it can be consistent with the bundle but never shown to exist: it is exit 1 unless `--accept-s3-consistency-only` is also given. | No |
+| `--accept-s3-consistency-only` | `-s` | Let a required s3 anchor (`--require-anchor s3`, or `--expect-s3-bucket`, which implies it) pass on consistency alone. The offline check only compares the anchor's `content_digest` with the digest of the bundle's own signed root and never contacts S3, so whoever builds a bundle can attach a consistent anchor to an object that was never written. Without this flag such an anchor is `s3 anchor: FAILED` (exit 1), with the reason and the `aws s3api head-object` command that confirms the object exists. It does not rescue an absent anchor or one that does not bind to the root. | No |
 | `--require-chain` | `-c` | Treat a root whose predecessor is not embedded in the bundle (`Chain continuity: CAVEAT`) as a failure (exit 1) instead of a warning. See [Strict Chain Checking](#strict-chain-checking) | No |
 | `--expect-immudb-database` | | Fail (exit 1) unless the immudb anchor is for this database. The immudb signing key identifies a server, not a database, so without this an anchor for another database on the same server also verifies. Requires `--immudb-public-key` (exit 3 without it, since the anchor would otherwise not be checked and the pin never compared) and implies `--require-anchor immudb`, so a bundle with the anchor stripped fails; it cannot be combined with `--require-anchor s3` (exit 3) | No |
-| `--expect-s3-bucket` | | Fail (exit 1) unless the s3 anchor names this bucket. The signed root does not name a bucket, so without this the anchor's bucket is whatever the bundle says (the output then reports `bucket not pinned`). Implies `--require-anchor s3`, so a bundle with the anchor stripped fails; it cannot be combined with `--require-anchor immudb` or `--expect-immudb-database` (exit 3). | No |
+| `--expect-s3-bucket` | | Fail (exit 1) unless the s3 anchor names this bucket. The signed root does not name a bucket, so without this the anchor's bucket is whatever the bundle says (the output then reports `bucket not pinned`). Implies `--require-anchor s3`, so a bundle with the anchor stripped fails; it cannot be combined with `--require-anchor immudb` or `--expect-immudb-database` (exit 3). Because it implies a required s3 anchor, it also needs `--accept-s3-consistency-only`. | No |
 | `--max-anchor-delay` | | Longest an immudb anchor may have been written after its root was sealed (the root's signed `notary_ts_to`): a span such as `24h` or `7d`, at most `365d` (default: `24h`), or `0` for no limit. A transaction that predates its root by more than 5 minutes, or was written later than this, fails (exit 1). The notary may anchor a root late after an anchor outage, so raise it to cover a real outage or a delayed or re-run anchoring. A longer limit lets a holder of the notary signing key backdate a root by that much. Requires `--immudb-public-key` (exit 3 without it) | No |
 | `--expect-record-id` | | The record id you asked for. Exit 1 unless a verified record itself embeds this `metadata.id`; without it, a bundle for a different genuine record also verifies. For a single-record bundle that record must be the one asked for. A set bundle must contain a verified record with this id (other records may accompany it) and otherwise prints `Expected record: FAIL`. A record that did not verify cannot satisfy it. A bundle with no `record_id` is `TAMPERED` regardless | No |
 | `--trusted-now` |  | The verifier's "now", same formats as `--from-ts` (default: current time). It decides each root's retention floor: an absence is authorized only once the root's `notary_ts_to` plus its retention period is before this instant. Take it from the verifier's own clock, never from the audited system. It is taken as given: unlike `audit completeness`, `audit bundle verify` does not refuse a time ahead of the machine's clock, and a later "now" excuses more deleted records. | No |
@@ -166,12 +167,17 @@ mpe audit bundle verify \
 #### Verify With an S3 Anchor Required
 
 S3's `content_digest` binding needs no out-of-band key — it is a pure function of the bundle's own
-signed-root envelope — so `--require-anchor s3` never takes a corresponding public-key flag:
+signed-root envelope — so `--require-anchor s3` never takes a corresponding public-key flag. For the
+same reason the offline check cannot show that the object exists: whoever builds a bundle can attach a
+consistent anchor to an object that was never written. A required s3 anchor that is only consistent is
+therefore exit 1 unless you pass `--accept-s3-consistency-only`, which says you will confirm existence
+yourself with the `aws s3api head-object` command the output prints:
 
 ```bash
 mpe audit bundle verify \
   --public-key notary-public-key.pem \
   --require-anchor s3 \
+  --accept-s3-consistency-only \
   bundle.mpeb
 ```
 
@@ -217,6 +223,12 @@ every such caveat into a failure (exit `1`). A single-record bundle from the ser
 predecessor and so passes strict mode; a set bundle with a root whose predecessor lies outside the
 bundle will not.
 
+`Chain continuity: OK` means at least one link was actually compared. A bundle in which no link could
+be checked (it holds no signed root, or every root claims to be the first, with no `prev_root_id`)
+reports `Chain continuity: CAVEAT — no chain link was checked`: a root's claim to be the first is not
+evidence of continuity with earlier roots. That caveat is informational, and `--require-chain` does not
+turn it into a failure (it only elevates a predecessor that is named but missing).
+
 ```bash
 mpe audit bundle verify --public-key notary-public-key.pem --require-chain bundle.mpeb
 ```
@@ -258,7 +270,7 @@ Root tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX: VERIFIED 
 Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; leaf=9398530a7b2e73dc…, merkle=OK, root=b3a92f464f07…)
 Root signature: OK
 Hash algorithm: SHA_384
-Chain continuity: OK — chain links verified
+Chain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown
 immudb anchor: SKIPPED — 0 verified, 0 failed, 1 skipped across 1 root(s)
 s3 anchor: SKIPPED — 0 verified, 0 failed, 1 skipped across 1 root(s)
 Requested ids: OK — all 1 declared requested_ids present (declaration is unsigned)
@@ -307,8 +319,8 @@ bundle verify` can print, and whether each one affects the exit code:
 | `Root signature: MISSING (...)` | The bundle carries no `signed_roots` at all, so the records have nothing to be verified against | Yes — forces exit 1 |
 | `Root id: FAIL — ...` | A root is filed under an id that its signed fields do not produce, or the id cannot be recomputed | Yes — forces exit 1 |
 | `Hash algorithm: <alg>` / `Hash algorithm: FAIL — ...` | The algorithm in use / `hash_alg` is mixed within the bundle (spec rule 6) | `FAIL` forces exit 1 |
-| `Chain continuity: OK — chain links verified` | Every predecessor present in the bundle linked: hash, partition, `notary_ts_to` and offset ordering | — |
-| `Chain continuity: CAVEAT — <detail>` | A root's `prev_root_id` names a root that is not among the bundle's `signed_roots` (walking the full chain is done by `audit completeness`) | No — non-fatal, unless `--require-chain` |
+| `Chain continuity: OK — chain links verified` | At least one link was compared, and every predecessor present in the bundle linked: hash, partition, `notary_ts_to` and offset ordering | — |
+| `Chain continuity: CAVEAT — <detail>` | A root's `prev_root_id` names a root that is not among the bundle's `signed_roots` (walking the full chain is done by `audit completeness`); or no link was checked at all, because the bundle holds no signed root or every root claims to be the first | No — non-fatal; `--require-chain` elevates only a missing predecessor |
 | `Chain continuity: FAIL — <detail>` | A predecessor that **is** in the bundle did not link (hash mismatch or ordering violated), or two roots name the same predecessor (a fork); or `--require-chain` was given and a predecessor is not embedded | Yes — forces exit 1 |
 | `Note: record id <id> appears at N positions with identical content ...` | The same record id at several positions with the same leaf hash: a benign producer retry, counted once (spec rule 7) | **No** — informational only |
 | `Duplicate records: FAIL — ...` | The same record id at several positions with **different** leaf hashes (relabelling or substitution); every position is reported | Yes — forces exit 1 |
@@ -317,7 +329,7 @@ bundle verify` can print, and whether each one affects the exit code:
 | `Retention floor: WARNING — a root's notary_ts_to is below the authorized retention floor` | A root's `notary_ts_to` is older than the authorized retention floor | **No** — advisory only; exit code is unaffected |
 | `Retention floor: ERROR — the retention policy could not be evaluated` | The root's `retention` mode is `MODE_UNSPECIFIED` or unknown, or its duration does not parse (only an absent policy means `RETAIN_ALL`) | Yes — forces exit 1 |
 | `immudb anchor: VERIFIED / FAILED / PARTIAL / SKIPPED — <detail>` | See the immudb behavior table under [Step 7](/reference/verification-bundle-schema#step-7-optional-immudb-anchor-verification-fail-closed) | `FAILED` forces exit 1; `SKIPPED` and `PARTIAL` do not, unless `--require-anchor` names that type |
-| `s3 anchor: CONSISTENT (bundle binding only, S3 not contacted) / FAILED / PARTIAL / SKIPPED — <detail>` | `CONSISTENT` means only that `content_digest` matches the bundle's own signed-root envelope, that `key` is the one the signed root implies, that `version_id` is present, and that `bucket` matches `--expect-s3-bucket` when given; S3 is never contacted and anyone can attach an `S3Anchor` to a genuine root, so `--require-anchor s3` does not prove the object exists. See [Step 8](/reference/verification-bundle-schema#step-8-optional-s3--worm-anchor-content-binding-fail-closed) | `FAILED` forces exit 1; `SKIPPED` and `PARTIAL` do not, unless `--require-anchor` names that type |
+| `s3 anchor: CONSISTENT (bundle binding only, S3 not contacted) / FAILED / PARTIAL / SKIPPED — <detail>` | `CONSISTENT` means only that `content_digest` matches the bundle's own signed-root envelope, that `key` is the one the signed root implies, that `version_id` is present, and that `bucket` matches `--expect-s3-bucket` when given; S3 is never contacted and anyone can attach an `S3Anchor` to a genuine root, so `--require-anchor s3` does not prove the object exists, and a required s3 anchor that is only `CONSISTENT` is `FAILED` ("only consistency-checked") unless `--accept-s3-consistency-only` is given. See [Step 8](/reference/verification-bundle-schema#step-8-optional-s3--worm-anchor-content-binding-fail-closed) | `FAILED` forces exit 1; `SKIPPED` and `PARTIAL` do not, unless `--require-anchor` names that type |
 | `All N bundled records verified` / `Bundle NOT fully verified: k of N ...` / `Bundle contains no records — nothing verified` | Roll-up of the per-record results; never a completeness claim | Mirrors, but does not itself set, the exit code |
 | `Note: a bundle does not prove completeness ...` | Always printed; points at `audit completeness` | — |
 | `Anchoring: NOT ANCHORED — ...` | Printed before `RESULT:` on a clean run with no verified immudb anchor | — |

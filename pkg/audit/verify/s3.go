@@ -18,6 +18,13 @@ type S3Result struct {
 	Detail string
 }
 
+// s3ConsistencyOnlyDetail is the failure for a required s3 anchor that binds to
+// the bundle's signed root but, being checked offline, cannot be shown to exist.
+// See [Options].AcceptS3ConsistencyOnly.
+const s3ConsistencyOnlyDetail = "required s3 anchor is only consistency-checked: its content_digest is derived from this bundle's own root and S3 was not contacted, " +
+	"so it does not show the object exists (Options.RequireAnchor s3; Options.AcceptS3ConsistencyOnly accepts consistency alone, " +
+	"then fetch the object with the command below)"
+
 // ExpectedS3ContentDigest is the digest the S3 anchor of a root commits to:
 // digest(alg, serialized signed-root envelope).
 func ExpectedS3ContentDigest(alg notaryv1.HashAlgorithm, envelope []byte) ([]byte, error) {

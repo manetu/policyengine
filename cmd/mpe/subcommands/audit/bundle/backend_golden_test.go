@@ -62,7 +62,7 @@ var backendGoldenRequiredCases = []string{
 	"sha256-chain", "edge-large-values",
 	"duplicate-same-hash", "duplicate-different-hash",
 	"immudb-verified", "immudb-mismatched-root",
-	"s3-verified", "s3-mismatched-root",
+	"s3-verified", "s3-consistency-only-refused", "s3-mismatched-root",
 }
 
 func TestBackendGoldenFixturesExist(t *testing.T) {

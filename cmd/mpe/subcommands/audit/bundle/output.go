@@ -33,6 +33,7 @@ func mustFprintf(w io.Writer, format string, a ...interface{}) {
 var libraryOptionNames = strings.NewReplacer(
 	"Options.RequireChain", "--require-chain",
 	"Options.RequireAnchor", "--require-anchor",
+	"Options.AcceptS3ConsistencyOnly", "--accept-s3-consistency-only",
 )
 
 // cliDetail sanitizes a library detail string for terminal output and renders
