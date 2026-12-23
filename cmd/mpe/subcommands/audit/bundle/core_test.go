@@ -48,7 +48,10 @@ func TestRun_VerifiedBundleExitsZero(t *testing.T) {
 			require.Contains(t, stdout, "Record rec-b: VERIFIED")
 			require.Contains(t, stdout, "Root signature: OK")
 			require.Contains(t, stdout, "Hash algorithm: "+alg.String())
-			require.Contains(t, stdout, "Chain continuity: OK")
+			// one root that claims to be the first: no link was checked, which the
+			// output must not present as verified continuity
+			require.Contains(t, stdout, "Chain continuity: CAVEAT — no chain link was checked")
+			require.NotContains(t, stdout, "chain links verified")
 			require.Contains(t, stdout, "All 2 bundled records verified")
 			require.Contains(t, stdout, "does not prove completeness")
 			require.Contains(t, stdout, "RESULT: OK (exit 0)")
@@ -464,15 +467,37 @@ func TestRun_S3Anchor(t *testing.T) {
 			n, batch := twoRecordBatch(alg)
 			b := evidencetest.NewBundle(batch)
 			b.AnchorRefs[batch.RootID] = evidencetest.S3Anchor(alg, batch.Envelope, batch.S3Key())
+
+			// required and merely consistent: it cannot be shown to exist offline, so
+			// it is refused, with the flag that accepts it named in the detail and
+			// the fetch command that confirms existence still printed
 			code, stdout, _ := verifyBundle(t, n, b, "--require-anchor", "s3")
-			require.Equal(t, 0, code, stdout)
-			require.Contains(t, stdout, "s3 anchor: CONSISTENT (bundle binding only, S3 not contacted)")
+			require.Equal(t, 1, code, stdout)
+			require.Contains(t, stdout, "s3 anchor: FAILED")
+			require.Contains(t, stdout, "s3 anchor failed: required s3 anchor is only consistency-checked")
+			require.Contains(t, stdout, "--accept-s3-consistency-only")
+			require.NotContains(t, stdout, "Options.", "library option names are rendered as flags")
 			require.Contains(t, stdout, "aws s3api head-object")
 
+			// not required: the consistent anchor is reported as before
+			code, stdout, _ = verifyBundle(t, n, b)
+			require.Equal(t, 0, code, stdout)
+			require.Contains(t, stdout, "s3 anchor: CONSISTENT (bundle binding only, S3 not contacted)")
+
+			// required and accepted, by the long and the short flag
+			for _, accept := range []string{"--accept-s3-consistency-only", "-s"} {
+				code, stdout, _ = verifyBundle(t, n, b, "--require-anchor", "s3", accept)
+				require.Equal(t, 0, code, "%s\n%s", accept, stdout)
+				require.Contains(t, stdout, "s3 anchor: CONSISTENT (bundle binding only, S3 not contacted)")
+				require.Contains(t, stdout, "aws s3api head-object")
+			}
+
+			// the opt-in accepts consistency and nothing less
 			b.AnchorRefs[batch.RootID] = evidencetest.S3Anchor(alg, []byte("some other envelope"), batch.S3Key())
-			code, stdout, _ = verifyBundle(t, n, b, "--require-anchor", "s3")
+			code, stdout, _ = verifyBundle(t, n, b, "--require-anchor", "s3", "--accept-s3-consistency-only")
 			require.Equal(t, 1, code)
 			require.Contains(t, stdout, "s3 anchor: FAILED")
+			require.NotContains(t, stdout, "only consistency-checked", "a mismatch is reported as a mismatch")
 		})
 	}
 }
@@ -483,11 +508,17 @@ func TestRun_ExpectS3Bucket(t *testing.T) {
 	b := evidencetest.NewBundle(batch)
 	b.AnchorRefs[batch.RootID] = evidencetest.S3Anchor(notaryv1.HashAlgorithm_SHA_384, batch.Envelope, batch.S3Key())
 
+	// the pin implies a required s3 anchor, which still cannot be shown to exist
+	// offline, so it needs the opt-in like --require-anchor s3 does
 	code, stdout, _ := verifyBundle(t, n, b, "--expect-s3-bucket", "evidence-bucket")
+	require.Equal(t, 1, code, stdout)
+	require.Contains(t, stdout, "only consistency-checked")
+
+	code, stdout, _ = verifyBundle(t, n, b, "--expect-s3-bucket", "evidence-bucket", "--accept-s3-consistency-only")
 	require.Equal(t, 0, code, stdout)
 	require.NotContains(t, stdout, "bucket not pinned")
 
-	code, stdout, _ = verifyBundle(t, n, b, "--expect-s3-bucket", "elsewhere")
+	code, stdout, _ = verifyBundle(t, n, b, "--expect-s3-bucket", "elsewhere", "--accept-s3-consistency-only")
 	require.Equal(t, 1, code, stdout)
 	require.Contains(t, stdout, "s3 anchor: FAILED")
 

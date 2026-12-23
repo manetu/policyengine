@@ -84,15 +84,59 @@ func TestS3AnchorLocationBinding(t *testing.T) {
 
 	// a pinned bucket must match; unpinned, the detail says so
 	anchor(func(a *notaryv1.S3Anchor) {})
-	res = run(t, n, b, Options{ExpectedS3Bucket: "b"})
+	res = run(t, n, b, Options{ExpectedS3Bucket: "b", AcceptS3ConsistencyOnly: true})
 	assert.Equal(t, 0, res.ExitCode)
 	assert.NotContains(t, res.S3Result.Detail, "not pinned")
-	res = run(t, n, b, Options{ExpectedS3Bucket: "elsewhere"})
+	res = run(t, n, b, Options{ExpectedS3Bucket: "elsewhere", AcceptS3ConsistencyOnly: true})
 	assert.Equal(t, 1, res.ExitCode)
 	assert.Contains(t, res.S3Result.Detail, "bucket")
 	res = run(t, n, b, Options{})
 	assert.Equal(t, 0, res.ExitCode)
 	assert.Contains(t, res.S3Result.Detail, "bucket not pinned")
+}
+
+// A required s3 anchor is checked offline, so it can be consistent with the
+// bundle but never shown to exist: whoever builds the bundle can attach a
+// consistent anchor to an object that was never written. It satisfies a
+// requirement only when the caller accepts that.
+func TestRequiredS3AnchorNeedsTheConsistencyOnlyOptIn(t *testing.T) {
+	n, batch, b := oneBatch(t, notaryv1.HashAlgorithm_SHA_384)
+	b.AnchorRefs[batch.RootID] = s3Ref(t, notaryv1.HashAlgorithm_SHA_384, batch.Envelope, batch.S3Key())
+	needS3 := RequireAnchor{S3: true}
+
+	// not required: a consistent anchor passes, as before
+	res := run(t, n, b, Options{})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, AnchorConsistent, res.S3Result.Status)
+
+	// required, no opt-in: refused, with the reason, yet the binding held so the
+	// fetch command that confirms existence is still offered
+	res = run(t, n, b, Options{RequireAnchor: needS3})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, AnchorFailed, res.S3Result.Status)
+	assert.Contains(t, res.S3Result.Detail, "only consistency-checked")
+	assert.Contains(t, res.S3Result.Detail, "Options.AcceptS3ConsistencyOnly")
+	assert.Contains(t, res.AnchorCmds["s3 "+batch.RootID], "head-object")
+
+	// required, opted in: passes as consistent, never as verified
+	res = run(t, n, b, Options{RequireAnchor: needS3, AcceptS3ConsistencyOnly: true})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, AnchorConsistent, res.S3Result.Status)
+	assert.Contains(t, res.AnchorCmds["s3 "+batch.RootID], "head-object")
+
+	// a bucket pin implies the requirement, so it needs the opt-in too
+	assert.Equal(t, 1, run(t, n, b, Options{ExpectedS3Bucket: "b"}).ExitCode)
+	assert.Equal(t, 0, run(t, n, b, Options{ExpectedS3Bucket: "b", AcceptS3ConsistencyOnly: true}).ExitCode)
+
+	// the opt-in accepts consistency, nothing less: a digest of another root, or
+	// a stripped anchor, still fails
+	b.AnchorRefs[batch.RootID] = s3Ref(t, notaryv1.HashAlgorithm_SHA_384, []byte("other envelope"), batch.S3Key())
+	res = run(t, n, b, Options{RequireAnchor: needS3, AcceptS3ConsistencyOnly: true})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.S3Result.Detail, "does not match")
+	assert.NotContains(t, res.AnchorCmds, "s3 "+batch.RootID, "no fetch command for an anchor that does not bind")
+	delete(b.AnchorRefs, batch.RootID)
+	assert.Equal(t, 1, run(t, n, b, Options{RequireAnchor: needS3, AcceptS3ConsistencyOnly: true}).ExitCode)
 }
 
 func TestRequiredAnchorAbsent(t *testing.T) {

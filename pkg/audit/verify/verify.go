@@ -43,9 +43,13 @@ const ExitUnknownKey = 4
 // ChainStatus is the outcome of the root-chain check.
 type ChainStatus string
 
-// Possible root-chain outcomes. ChainCaveat is a non-fatal warning: a root names
-// a predecessor that is not in the bundle, so only an online walk can confirm
-// that link.
+// Possible root-chain outcomes. ChainCaveat is a non-fatal warning that the
+// chain was not (fully) checked: a root names a predecessor that is not in the
+// bundle or is signed by a key that is not pinned, so only an online walk or the
+// missing key can confirm that link; or no link was checked at all, because the
+// bundle holds no signed root or every root claims to be the first (it has no
+// prev_root_id), so continuity with earlier roots is not shown. ChainOK means at
+// least one link was checked and none failed.
 const (
 	ChainOK     ChainStatus = "ok"
 	ChainFailed ChainStatus = "failed"
@@ -163,6 +167,16 @@ type Options struct {
 	// whatever the bundle says. It implies RequireAnchor.S3, so a bundle with
 	// the anchor stripped fails.
 	ExpectedS3Bucket string
+	// AcceptS3ConsistencyOnly lets a REQUIRED s3 anchor pass on consistency
+	// alone. The offline s3 check compares the anchor's content_digest with the
+	// digest of the bundle's own signed root and never contacts S3, so it can
+	// never show that the object exists: whoever builds a bundle can attach a
+	// consistent anchor to an object that was never written. Unless this is set,
+	// a required s3 anchor (RequireAnchor.S3, or ExpectedS3Bucket, which implies
+	// it) that is merely consistent fails. It does not rescue an anchor that is
+	// absent or does not bind, and it has no effect on an anchor that is not
+	// required.
+	AcceptS3ConsistencyOnly bool
 	// MaxAnchorDelay bounds how long after a root was sealed its immudb anchor
 	// may have been written. Zero selects [DefaultMaxAnchorDelay];
 	// [NoAnchorDelayLimit] disables the check. It applies only when
@@ -474,6 +488,7 @@ func orderedRoots(roots map[string]*VerifiedEnvelope) []string {
 
 func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned map[string]bool, requireChain bool) (ChainStatus, string) {
 	hardFail, caveat, unpinnedPrev := false, false, false
+	linksChecked := 0 // links whose predecessor is in the bundle and was compared
 	firstFail := ""
 	fail := func(id, why string) {
 		if !hardFail {
@@ -509,6 +524,7 @@ func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned ma
 			}
 			continue
 		}
+		linksChecked++
 		why := ""
 		switch {
 		case !bytes.Equal(cur.GetPrevRootHash(), prev.Root.GetRootHash()) || len(cur.GetPrevRootHash()) == 0:
@@ -534,7 +550,11 @@ func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned ma
 	case len(order) == 0 && len(unpinned) > 0:
 		return ChainCaveat, "no root is signed by a pinned key, so no chain links could be checked"
 	case len(order) == 0:
-		return ChainOK, "no signed roots in the bundle, so there are no links to check"
+		return ChainCaveat, "no signed roots in the bundle, so no chain link was checked"
+	case linksChecked == 0:
+		// Every root claims to be the first. That is a claim, not evidence of
+		// continuity: reporting "links verified" here would be vacuously true.
+		return ChainCaveat, "no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown"
 	default:
 		return ChainOK, "chain links verified"
 	}
@@ -816,7 +836,14 @@ func VerifyBundle(bundle *notaryv1.VerificationBundle, keys *Keyring, trustedNow
 		} else {
 			sr = VerifyS3Anchor(s3, opts.RequireAnchor.S3, res.Roots[id], opts.ExpectedS3Bucket)
 		}
-		if sr.Status != AnchorConsistent {
+		bound := sr.Status == AnchorConsistent
+		if bound && opts.RequireAnchor.S3 && !opts.AcceptS3ConsistencyOnly {
+			// A required anchor that is only consistent cannot be shown to exist
+			// offline, so it does not satisfy the requirement unless the caller
+			// accepts that. The binding itself held, so the command below stays.
+			sr = S3Result{AnchorFailed, s3ConsistencyOnlyDetail}
+		}
+		if !bound {
 			// The command names a location from the unsigned anchor; offer it
 			// only once the anchor's binding to the signed root was checked.
 			delete(res.AnchorCmds, "s3 "+id)

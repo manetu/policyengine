@@ -31,7 +31,8 @@ func TestVerifyBundleHappyPath(t *testing.T) {
 			}
 			assert.Equal(t, 3, res.DistinctRecords)
 			assert.Empty(t, res.Duplicates)
-			assert.Equal(t, ChainOK, res.ChainStatus)
+			// one root that claims to be the first: no link was checked
+			assert.Equal(t, ChainCaveat, res.ChainStatus)
 		})
 	}
 }
@@ -411,6 +412,45 @@ func TestChain(t *testing.T) {
 		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c2", "x"), Offset: 1})
 	res = run(t, n, evidencetest.NewBundle(first, late), Options{})
 	assert.Equal(t, ChainFailed, res.ChainStatus)
+}
+
+// "chain links verified" must mean a link was compared. A root that claims to be
+// the first, and a bundle with no root at all, show no continuity with earlier
+// roots, so each is a caveat (never a failure, and not an exit code) rather than a
+// vacuous OK.
+func TestChainWithNoLinkCheckedIsACaveat(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	first := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_000_000},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c1", "x"), Offset: 0})
+	second := n.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: 1_900_000_001_000, PrevRootID: first.RootID, PrevRootHash: first.Root.RootHash},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c2", "x"), Offset: 1})
+	other := n.BuildBatch(evidencetest.BatchOpts{Partition: 1, NotaryTs: 1_900_000_002_000},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("c3", "x"), Offset: 0})
+
+	// a lone genesis root, and two roots that both claim genesis
+	for name, b := range map[string]*notaryv1.VerificationBundle{
+		"one genesis root":  evidencetest.NewBundle(first),
+		"two genesis roots": evidencetest.NewBundle(first, other),
+	} {
+		res := run(t, n, b, Options{})
+		assert.Equal(t, 0, res.ExitCode, name)
+		assert.Equal(t, ChainCaveat, res.ChainStatus, name)
+		assert.Contains(t, res.ChainDetail, "no chain link was checked", name)
+		assert.Contains(t, res.ChainDetail, "genesis", name)
+		// --require-chain elevates a predecessor that is missing, not a genesis claim
+		assert.Equal(t, ChainCaveat, run(t, n, b, Options{RequireChain: true}).ChainStatus, name)
+	}
+
+	// no signed root at all
+	res := run(t, n, evidencetest.NewBundle(), Options{})
+	assert.Equal(t, ChainCaveat, res.ChainStatus)
+	assert.Contains(t, res.ChainDetail, "no signed roots")
+
+	// one real link is enough for OK, whatever else claims genesis
+	res = run(t, n, evidencetest.NewBundle(first, second, other), Options{})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, ChainOK, res.ChainStatus)
+	assert.Equal(t, "chain links verified", res.ChainDetail)
 }
 
 func TestRetentionFloor(t *testing.T) {

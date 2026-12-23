@@ -49,6 +49,11 @@ var Flags = []cli.Flag{
 		Name:  "expect-immudb-database",
 		Usage: "Fail (exit 1) unless the immudb anchor is for this database. The immudb signing key identifies a server, not a database, so without this an anchor for another database on the same server also verifies",
 	},
+	&cli.BoolFlag{
+		Name:    "accept-s3-consistency-only",
+		Aliases: []string{"s"},
+		Usage:   "Let a required s3 anchor (--require-anchor s3 or --expect-s3-bucket) pass on consistency alone. The offline check only compares the anchor's content_digest with the digest of the bundle's own root and never contacts S3, so it cannot show the object exists: whoever builds a bundle can attach a consistent anchor to an object that was never written. Without this flag such an anchor is exit 1; confirm existence with the printed fetch command",
+	},
 	&cli.StringFlag{
 		Name:  "expect-s3-bucket",
 		Usage: "Fail (exit 1) unless the s3 anchor names this bucket; implies --require-anchor s3. The signed root does not name a bucket, so without this the anchor's bucket is whatever the bundle says",
@@ -77,7 +82,7 @@ func Usage() string {
 	return strings.Join([]string{
 		"Offline-verifies a Manetu audit verification bundle against out-of-band trust roots.",
 		"",
-		"Usage: mpe audit bundle verify --public-key <key.pem | keyring.pem | -> [--public-key <old-key.pem> ...] [--immudb-public-key <key.pem>] [--require-anchor <immudb|s3>] [--require-chain] [--expect-immudb-database <name>] [--expect-s3-bucket <name>] [--max-anchor-delay <span>] [--expect-record-id <id>] [--trusted-now <time>] [<bundle.mpeb> | -]",
+		"Usage: mpe audit bundle verify --public-key <key.pem | keyring.pem | -> [--public-key <old-key.pem> ...] [--immudb-public-key <key.pem>] [--require-anchor <immudb|s3>] [--accept-s3-consistency-only] [--require-chain] [--expect-immudb-database <name>] [--expect-s3-bucket <name>] [--max-anchor-delay <span>] [--expect-record-id <id>] [--trusted-now <time>] [<bundle.mpeb> | -]",
 		"",
 		"A record is proven by recomputing its leaf hash from the verbatim record bytes",
 		"in the bundle and checking its Merkle inclusion under a signed root; the root",
@@ -88,8 +93,17 @@ func Usage() string {
 		"Anchors: an s3 anchor is only checked for consistency with the bundle's own",
 		"signed root (content digest, the object key the root implies, and a",
 		"version id), plus the bucket when --expect-s3-bucket is given; S3 is never",
-		"contacted, so --require-anchor s3 proves the binding is present and",
-		"consistent, not that the object exists in S3.",
+		"contacted, so it can show the binding is present and consistent, not that the",
+		"object exists in S3: whoever builds a bundle can attach a consistent anchor to",
+		"an object that was never written. A REQUIRED s3 anchor (--require-anchor s3,",
+		"or --expect-s3-bucket) that is only consistent is therefore exit 1 unless",
+		"--accept-s3-consistency-only says you will confirm existence yourself, with the",
+		"printed fetch command.",
+		"",
+		"Chain: the root hash-chain is checked where a root's predecessor is in the",
+		"bundle. A bundle in which no link could be checked (no signed root, or every",
+		"root claims to be the first) reports a CAVEAT, not OK: continuity with earlier",
+		"roots is not shown.",
 		"",
 		"Exit codes:",
 		"  0  every bundled record VERIFIED (a bundle never proves completeness)",
@@ -106,7 +120,8 @@ func Usage() string {
 		"     the bundle does not verify, or the immudb anchor is for a database",
 		"     other than --expect-immudb-database, or was written outside",
 		"     --max-anchor-delay of its root, or the s3 anchor names a bucket",
-		"     other than --expect-s3-bucket",
+		"     other than --expect-s3-bucket, or a required s3 anchor is only",
+		"     consistent and --accept-s3-consistency-only was not given",
 		"  4  cannot verify: a signed root names a key_id that is not in the pinned",
 		"     keyring, and nothing else failed (key-id mismatch, possible key",
 		"     rotation). Pin the retired keys as well and re-run; if no rotation is",
@@ -286,6 +301,8 @@ func run(cmd *cli.Command, stdout, stderr io.Writer) int {
 		ExpectedRecordID:       cmd.String("expect-record-id"),
 		ExpectedImmudbDatabase: cmd.String("expect-immudb-database"),
 		ExpectedS3Bucket:       cmd.String("expect-s3-bucket"),
+
+		AcceptS3ConsistencyOnly: cmd.Bool("accept-s3-consistency-only"),
 	})
 	if err != nil {
 		mustFprintf(stderr, "Error: %v\n", err)

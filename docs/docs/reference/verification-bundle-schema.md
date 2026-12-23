@@ -180,8 +180,10 @@ Pin the database with `--expect-immudb-database`: the immudb signing key identif
 S3 needs no out-of-band key: `S3Anchor.content_digest` is a pure function of the signed-root envelope, so the verifier recomputes it and rejects an `S3Anchor` that does not commit to this bundle's root:
 
 ```bash
-mpe audit bundle verify --public-key notary-public-key.pem --require-anchor s3 bundle.mpeb
+mpe audit bundle verify --public-key notary-public-key.pem --require-anchor s3 --accept-s3-consistency-only bundle.mpeb
 ```
+
+Without `--accept-s3-consistency-only`, a required s3 anchor that is only consistent is exit 1 (see the table below): the offline check cannot show that the object exists, and whoever builds a bundle can attach a consistent anchor to an object that was never written. The flag says you will confirm existence another way.
 
 This validates that `S3Anchor.digest_alg` equals the root's own signed `hash_alg` (the unsigned anchor cannot choose another), that `content_digest == digest(digest_alg, signed-root envelope bytes)`, the digest of the exact bytes the object holds, that `key` is the one the signed root implies (`roots/<partition>/<notary_ts_to, 19 digits>-<root_id>.pb`), and that `version_id` is present. With `--expect-s3-bucket <name>` (which implies `--require-anchor s3`) it also requires the anchor's `bucket` to match; the signed root does not name a bucket, so without that pin the output says the bucket is not pinned. It does **not** itself reach S3, and anyone can attach an `S3Anchor` to a genuine root, so a passing check shows only that the reference is *consistent* with the bundle, not that the object exists (the CLI prints `CONSISTENT (bundle binding only, S3 not contacted)`, never `VERIFIED`). The live object fetch is manual, below, or is done by `mpe audit completeness`.
 
@@ -191,8 +193,8 @@ This validates that `S3Anchor.digest_alg` equals the root's own signed `hash_alg
 | no | yes | no | n/a | SKIPPED (the binding cannot be checked) |
 | no | yes | yes | yes | CONSISTENT (bundle binding only, S3 not contacted) |
 | no | yes | yes | no | **FAILED, exit 1** (a mismatch is checked even without `--require-anchor`) |
-| yes | yes | yes | yes | CONSISTENT (bundle binding only, S3 not contacted) |
-| yes | yes | yes | no | **FAILED, exit 1** |
+| yes | yes | yes | yes | **FAILED, exit 1** ("only consistency-checked"): it cannot be shown to exist offline. With `--accept-s3-consistency-only`: CONSISTENT (bundle binding only, S3 not contacted) |
+| yes | yes | yes | no | **FAILED, exit 1** (with or without `--accept-s3-consistency-only`) |
 | yes | yes | no | n/a | **FAILED, exit 1** (fail closed: the reference carries no content digest to check) |
 | yes | no | n/a | n/a | **FAILED, exit 1** (fail closed on a stripped anchor) |
 

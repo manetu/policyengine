@@ -376,6 +376,8 @@ func TestBackendGoldenBundlesThroughTheLibrary(t *testing.T) {
 				case "--require-anchor":
 					opts.RequireAnchor = RequireAnchor{Immudb: c.Args[i+1] == "immudb", S3: c.Args[i+1] == "s3"}
 					i++
+				case "--accept-s3-consistency-only":
+					opts.AcceptS3ConsistencyOnly = true
 				default:
 					t.Fatalf("unsupported golden argument %q", c.Args[i])
 				}

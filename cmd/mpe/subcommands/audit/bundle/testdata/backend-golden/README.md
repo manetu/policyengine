@@ -66,13 +66,23 @@ matters to the retention floor.) The extra arguments are in the last column.
 | `edge-large-values`        | offsets above 2^53 and a partition number of 2^31-1 | 0 | |
 | `immudb-verified`          | immudb anchor: entry hash, ALH binding, signed state | 0 | `--immudb-public-key immudb-public-key.pem --require-anchor immudb` |
 | `immudb-mismatched-root`   | a genuine immudb anchor that commits to a *different* root | 1 | `--immudb-public-key immudb-public-key.pem` |
-| `s3-verified`              | s3 anchor: `content_digest` binds to the signed root envelope | 0 | `--require-anchor s3` |
-| `s3-mismatched-root`       | s3 anchor bound to a different root | 1 | `--require-anchor s3` |
+| `s3-verified`              | s3 anchor: `content_digest` binds to the signed root envelope | 0 | `--require-anchor s3 --accept-s3-consistency-only` |
+| `s3-consistency-only-refused` | the same consistent s3 anchor, required without the opt-in: it cannot be shown to exist offline, so it fails | 1 | `--require-anchor s3` |
+| `s3-mismatched-root`       | s3 anchor bound to a different root (with the opt-in, so the failure is the mismatch) | 1 | `--require-anchor s3 --accept-s3-consistency-only` |
 
 Notes on reading them:
 
 - `s3-verified` verifies a *binding* only: the verifier never contacts S3, so
-  `mpe audit bundle verify` reports `CONSISTENT`, not `VERIFIED`.
+  `mpe audit bundle verify` reports `CONSISTENT`, not `VERIFIED`. Because the digest is
+  derived from the bundle itself, whoever builds a bundle can attach a consistent anchor
+  to an object that was never written, so a *required* s3 anchor passes only when the
+  auditor accepts that with `--accept-s3-consistency-only` (`s3-consistency-only-refused`
+  is the same bundle without it).
+- A bundle in which no root has a predecessor (`verified`, `unsealed`, `edge-large-values`
+  and the other single-root cases) reports `Chain continuity: CAVEAT`: no link was checked,
+  so continuity with earlier roots is not shown. `OK` is reserved for bundles in which at
+  least one link was compared (`set-verified`, `set-tampered`, `set-heartbeat`,
+  `sha256-chain`).
 - `unsealed` is a record with no signed root. A producer does not emit one, so it
   is built by hand to pin the verdict.
 - `duplicate-different-hash`: one record id sealed at two positions with different
