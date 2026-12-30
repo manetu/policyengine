@@ -74,7 +74,7 @@ var Flags = []cli.Flag{
 	&cli.BoolFlag{
 		Name:    "require-chain",
 		Aliases: []string{"c"},
-		Usage:   "Fail (exit 1) when the bundled roots of a partition are not one contiguous chain: a hole between two bundled roots, or a root no bundled root links to. A bundle that only starts partway through the history stays a non-fatal caveat",
+		Usage:   "Fail (exit 1) when the bundled roots of a partition are not one contiguous chain: a hole between two bundled roots, or a root no bundled root links to. A bundle that only starts partway through the history stays a non-fatal caveat, so this does NOT prove the bundle reaches genesis: use 'mpe audit completeness' for that",
 	},
 	&cli.StringFlag{
 		Name:  "trusted-now",

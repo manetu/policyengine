@@ -132,7 +132,7 @@ from either would let an adversary supply their own key alongside a forged proof
 | `--immudb-public-key` |  | Path to PEM-encoded immudb server public key (out-of-band trust root for immudb anchor validation) | No |
 | `--require-anchor` | `-a` | The anchor type (`immudb` or `s3`) that must be present and verifiable; that anchor entirely absent from the bundle, or (immudb only) present without its corresponding public-key flag, fails closed. A root is anchored to exactly one backend, so requiring both types together is rejected outright (exit 3). A required **s3** anchor is checked offline only, so it can be consistent with the bundle but never shown to exist: it is exit 1 unless `--accept-s3-consistency-only` is also given. | No |
 | `--accept-s3-consistency-only` | `-s` | Let a required s3 anchor (`--require-anchor s3`, or `--expect-s3-bucket`, which implies it) pass on consistency alone. The offline check only compares the anchor's `content_digest` with the digest of the bundle's own signed root and never contacts S3, so whoever builds a bundle can attach a consistent anchor to an object that was never written. Without this flag such an anchor is `s3 anchor: FAILED` (exit 1), with the reason and the `aws s3api head-object` command that confirms the object exists. It does not rescue an absent anchor or one that does not bind to the root. | No |
-| `--require-chain` | `-c` | Fail (exit 1) when the bundled roots of a partition are not one contiguous chain: a hole between two bundled roots, or a root that no bundled root links to. A bundle that only starts partway through the history stays a `Chain continuity: CAVEAT`. See [Strict Chain Checking](#strict-chain-checking) | No |
+| `--require-chain` | `-c` | Fail (exit 1) when the bundled roots of a partition are not one contiguous chain: a hole between two bundled roots, or a root that no bundled root links to. A bundle that only starts partway through the history stays a `Chain continuity: CAVEAT`, so this does **not** prove the bundle reaches genesis (use [`mpe audit completeness`](#audit-completeness)). See [Strict Chain Checking](#strict-chain-checking) | No |
 | `--expect-immudb-database` | | Fail (exit 1) unless the immudb anchor is for this database. The immudb signing key identifies a server, not a database, so without this an anchor for another database on the same server also verifies. Requires `--immudb-public-key` (exit 3 without it, since the anchor would otherwise not be checked and the pin never compared) and implies `--require-anchor immudb`, so a bundle with the anchor stripped fails; it cannot be combined with `--require-anchor s3` (exit 3) | No |
 | `--expect-s3-bucket` | | Fail (exit 1) unless the s3 anchor names this bucket. The signed root does not name a bucket, so without this the anchor's bucket is whatever the bundle says (the output then reports `bucket not pinned`). Implies `--require-anchor s3`, so a bundle with the anchor stripped fails; it cannot be combined with `--require-anchor immudb` or `--expect-immudb-database` (exit 3). Because it implies a required s3 anchor, it also needs `--accept-s3-consistency-only`. | No |
 | `--max-anchor-delay` | | Longest an immudb anchor may have been written after its root was sealed (the root's signed `notary_ts_to`): a span such as `24h` or `7d`, at most `365d` (default: `24h`), or `0` for no limit. A transaction that predates its root by more than 5 minutes, or was written later than this, fails (exit 1). The notary may anchor a root late after an anchor outage, so raise it to cover a real outage or a delayed or re-run anchoring. A longer limit lets a holder of the notary signing key backdate a root by that much. Requires `--immudb-public-key` (exit 3 without it) | No |
@@ -240,6 +240,14 @@ be checked (it holds no signed root, or every root claims to be the first, with 
 reports `Chain continuity: CAVEAT — no chain link was checked`: a root's claim to be the first is not
 evidence of continuity with earlier roots. That caveat is informational, and `--require-chain` does not
 turn it into a failure (it only elevates a predecessor that is named but missing).
+
+:::warning
+`--require-chain` does **not** prove the bundle holds the complete history. Earlier releases required every
+root's predecessor to be embedded, so a pass meant the bundle reached genesis. It no longer does: a bundle
+with its older history cut off passes as long as the roots that remain are contiguous. Do not use `-c` as a
+"this is the complete history" gate. To prove a bundle reaches genesis, use
+[`mpe audit completeness`](#audit-completeness).
+:::
 
 ```bash
 mpe audit bundle verify --public-key notary-public-key.pem --require-chain bundle.mpeb
