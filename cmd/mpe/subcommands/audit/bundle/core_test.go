@@ -826,3 +826,92 @@ func TestRun_FlagValuesAreCheckedBeforeTheBundleIsRead(t *testing.T) {
 		require.NotContains(t, stderr, "failed to load bundle", "the flag error must come first")
 	}
 }
+
+// --bundle (-b) is an alternative to the positional bundle, as in the service's
+// own verify-bundle: it may sit anywhere among the flags, giving the bundle both
+// ways is a usage error, and an empty value is refused rather than read as stdin.
+func TestRun_BundleFlag(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	n, batch := twoRecordBatch(notaryv1.HashAlgorithm_SHA_384)
+	bundlePath := writeTempFile(t, dir, "bundle.mpeb", evidencetest.Marshal(evidencetest.NewBundle(batch)))
+	keyPath := writeTempFile(t, dir, "k.pem", pemMLDSA(n.Pub))
+
+	for name, args := range map[string][]string{
+		"--bundle first":         {"--bundle", bundlePath, "-k", keyPath},
+		"-b":                     {"-b", bundlePath, "-k", keyPath},
+		"--bundle last":          {"-k", keyPath, "--bundle", bundlePath},
+		"--bundle=<file>":        {"--bundle=" + bundlePath, "-k", keyPath},
+		"positional (as before)": {"-k", keyPath, bundlePath},
+	} {
+		code, stdout, stderr := runCmd(t, args)
+		require.Equal(t, 0, code, "%s: %s", name, stderr)
+		require.Contains(t, stdout, "VERIFIED", name)
+	}
+
+	// the bundle given twice is refused, whichever spelling comes first
+	for name, args := range map[string][]string{
+		"flag and positional":       {"-k", keyPath, "--bundle", bundlePath, bundlePath},
+		"short flag and positional": {"-k", keyPath, "-b", bundlePath, bundlePath},
+	} {
+		code, _, stderr := runCmd(t, args)
+		require.Equal(t, 3, code, name)
+		require.Contains(t, stderr, "give the bundle once", name)
+	}
+
+	// a second positional is still refused beside the flag
+	code, _, stderr := runCmd(t, []string{"-k", keyPath, "--bundle", bundlePath, "extra", "more"})
+	require.Equal(t, 3, code)
+	require.Contains(t, stderr, "exactly one bundle file")
+
+	// an empty value is an error (the service's verify-bundle also exits 3), not stdin
+	code, _, stderr = runCmd(t, []string{"-k", keyPath, "--bundle", ""})
+	require.Equal(t, 3, code)
+	require.Contains(t, stderr, "--bundle was given an empty value")
+
+	// a missing file behind the flag is a load error like a missing positional
+	code, _, stderr = runCmd(t, []string{"-k", keyPath, "--bundle", filepath.Join(dir, "nope.mpeb")})
+	require.Equal(t, 3, code)
+	require.Contains(t, stderr, "failed to load bundle")
+}
+
+func TestRun_BundleFlagDashReadsStdin(t *testing.T) {
+	// not parallel: it replaces os.Stdin
+	dir := t.TempDir()
+	n, batch := twoRecordBatch(notaryv1.HashAlgorithm_SHA_384)
+	keyPath := writeTempFile(t, dir, "key.pem", pemMLDSA(n.Pub))
+
+	oldStdin := os.Stdin
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdin = r
+	defer func() { os.Stdin = oldStdin }()
+	data := evidencetest.Marshal(evidencetest.NewBundle(batch))
+	go func() {
+		_, _ = w.Write(data)
+		_ = w.Close()
+	}()
+
+	code, stdout, stderr := runCmd(t, []string{"--public-key", keyPath, "--bundle", "-"})
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "VERIFIED")
+}
+
+func TestUsageDocumentsTheBundleFlag(t *testing.T) {
+	t.Parallel()
+	require.Contains(t, Usage(), "--bundle (-b) <file>")
+	var found bool
+	for _, f := range Flags {
+		for _, name := range f.Names() {
+			if name == "bundle" {
+				found = true
+				require.ElementsMatch(t, []string{"bundle", "b"}, f.Names())
+			}
+		}
+	}
+	require.True(t, found, "verify defines --bundle")
+	// inspect shares the positional bundle but does not take the flag
+	for _, f := range InspectFlags {
+		require.NotContains(t, f.Names(), "bundle")
+	}
+}
