@@ -69,7 +69,7 @@ var Flags = []cli.Flag{
 	&cli.BoolFlag{
 		Name:    "require-chain",
 		Aliases: []string{"c"},
-		Usage:   "Elevate a root-chain caveat (a claimed prev_root_id whose predecessor is not embedded in this bundle) to a failure (exit 1) rather than a non-fatal warning",
+		Usage:   "Fail (exit 1) when the bundled roots of a partition are not one contiguous chain: a hole between two bundled roots, or a root no bundled root links to. A bundle that only starts partway through the history stays a non-fatal caveat",
 	},
 	&cli.StringFlag{
 		Name:  "trusted-now",
@@ -114,7 +114,7 @@ func Usage() string {
 		"     hash-chain link failed to verify, or the retention policy could not",
 		"     be evaluated, or a root's key_id matches no pinned public key, or",
 		"     hash algorithms are mixed in the bundle, or --require-chain was",
-		"     passed and a root's predecessor is not embedded, or one record id",
+		"     passed and the bundled roots are not one contiguous chain, or one record id",
 		"     appears with different content, or the declared requested_ids do",
 		"     not match the bundled records, or --expect-record-id names a record",
 		"     the bundle does not verify, or the immudb anchor is for a database",

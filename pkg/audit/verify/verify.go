@@ -152,7 +152,11 @@ type Options struct {
 	// ExpectedS3Bucket each imply their backend's requirement.
 	RequireAnchor RequireAnchor
 	// RequireChain elevates a root-chain caveat (a root whose prev_root_id names
-	// a predecessor that is not in the bundle) to a failure.
+	// a predecessor that is not in the bundle) to a failure when the bundled
+	// roots of a partition are not one contiguous chain: a hole between two
+	// bundled roots, or a root that no bundled root links to. A bundle that
+	// merely starts partway through the history (one root with an absent
+	// predecessor, linked to by a bundled root) stays a caveat. See chainGap.
 	RequireChain bool
 	// ExpectedRecordID is the record id the auditor asked about. The bundle must
 	// contain a verified record whose record_pb embeds this id.
@@ -635,6 +639,66 @@ func partitionForkProblems(roots map[string]*VerifiedEnvelope) []string {
 // carries; a hostile bundle can hold many conflicting roots.
 const maxForkProblems = 8
 
+// chainGap is what --require-chain adds to a chain caveat: why the bundled roots
+// of a partition are not one contiguous chain, or "" when they are. A bundle is a
+// window onto a longer history, so the chain may be open at its old end: the one
+// root of a partition whose predecessor is absent is accepted when a bundled root
+// links to it (that is what the service's own bundles look like for a record that
+// is not in the first root). Not accepted:
+//
+//   - a second root with no predecessor in the bundle: a hole lies between two
+//     bundled roots (a genesis root counts, so "genesis plus a root whose
+//     predecessor is absent" is a hole too);
+//   - a lone root that no bundled root links to: nothing ties it to the rest.
+//
+// A root whose predecessor is signed by an unpinned key is not counted (that link
+// cannot be read, and the exit 4 outcome reports it), and the lone-root test is
+// not applied at all while any root is unpinned. Partitions are judged in order
+// and the first problem is returned, so the result does not depend on map order.
+func chainGap(roots map[string]*VerifiedEnvelope, unpinned map[string]bool) string {
+	named := map[string]bool{} // ids that some bundled root names as its predecessor
+	byPartition := map[uint32][]string{}
+	for id, v := range roots {
+		named[v.Root.GetPrevRootId()] = true
+		p := v.Root.GetPartition()
+		byPartition[p] = append(byPartition[p], id)
+	}
+	partitions := make([]uint32, 0, len(byPartition))
+	for p := range byPartition {
+		partitions = append(partitions, p)
+	}
+	sort.Slice(partitions, func(i, j int) bool { return partitions[i] < partitions[j] })
+
+	disp := func(id string) string { return escapeControl(clip(id)) }
+	for _, p := range partitions {
+		ids := byPartition[p]
+		sort.Strings(ids)
+		var starts []string // roots with no predecessor in the bundle
+		for _, id := range ids {
+			prev := roots[id].Root.GetPrevRootId()
+			if _, embedded := roots[prev]; embedded || unpinned[prev] {
+				continue
+			}
+			starts = append(starts, id)
+		}
+		switch {
+		case len(starts) > 1:
+			shown := make([]string, 0, maxDescribedPositions+1)
+			for i, id := range starts {
+				if i == maxDescribedPositions {
+					shown = append(shown, fmt.Sprintf("and %d more", len(starts)-i))
+					break
+				}
+				shown = append(shown, disp(id))
+			}
+			return fmt.Sprintf("partition %d has a gap: roots %s have no predecessor in this bundle", p, strings.Join(shown, ", "))
+		case len(starts) == 1 && roots[starts[0]].Root.GetPrevRootId() != "" && !named[starts[0]] && len(unpinned) == 0:
+			return fmt.Sprintf("partition %d: the predecessor of root %s is not embedded and no bundled root links to it", p, disp(starts[0]))
+		}
+	}
+	return ""
+}
+
 func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned map[string]bool, requireChain bool) (ChainStatus, string) {
 	hardFail, caveat, unpinnedPrev := false, false, false
 	linksChecked := 0 // links whose predecessor is in the bundle and was compared
@@ -687,14 +751,21 @@ func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned ma
 			fail(id, why)
 		}
 	}
+	// RequireChain turns the caveat into a failure only for a hole or an unlinked
+	// root (see chainGap); an open old end, which every bundle of a record that
+	// is not in a partition's first root has, stays a caveat.
+	gap := ""
+	if requireChain && caveat {
+		gap = chainGap(roots, unpinned)
+	}
 	switch forks := partitionForkProblems(roots); {
 	case hardFail:
 		return ChainFailed, "one or more root chain links failed (first: " + firstFail + ")"
 	case len(forks) > 0:
 		// Whether or not any predecessor is embedded, and whatever --require-chain says.
 		return ChainFailed, "chain fork detected: " + strings.Join(forks, "; ")
-	case requireChain && caveat:
-		return ChainFailed, "Options.RequireChain: a root's predecessor is not embedded in this bundle"
+	case gap != "":
+		return ChainFailed, "Options.RequireChain: " + gap
 	case caveat:
 		return ChainCaveat, "a root's predecessor is outside this bundle; its link cannot be checked offline"
 	case unpinnedPrev:

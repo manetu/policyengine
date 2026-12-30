@@ -130,7 +130,7 @@ from either would let an adversary supply their own key alongside a forged proof
 | `--immudb-public-key` |  | Path to PEM-encoded immudb server public key (out-of-band trust root for immudb anchor validation) | No |
 | `--require-anchor` | `-a` | The anchor type (`immudb` or `s3`) that must be present and verifiable; that anchor entirely absent from the bundle, or (immudb only) present without its corresponding public-key flag, fails closed. A root is anchored to exactly one backend, so requiring both types together is rejected outright (exit 3). A required **s3** anchor is checked offline only, so it can be consistent with the bundle but never shown to exist: it is exit 1 unless `--accept-s3-consistency-only` is also given. | No |
 | `--accept-s3-consistency-only` | `-s` | Let a required s3 anchor (`--require-anchor s3`, or `--expect-s3-bucket`, which implies it) pass on consistency alone. The offline check only compares the anchor's `content_digest` with the digest of the bundle's own signed root and never contacts S3, so whoever builds a bundle can attach a consistent anchor to an object that was never written. Without this flag such an anchor is `s3 anchor: FAILED` (exit 1), with the reason and the `aws s3api head-object` command that confirms the object exists. It does not rescue an absent anchor or one that does not bind to the root. | No |
-| `--require-chain` | `-c` | Treat a root whose predecessor is not embedded in the bundle (`Chain continuity: CAVEAT`) as a failure (exit 1) instead of a warning. See [Strict Chain Checking](#strict-chain-checking) | No |
+| `--require-chain` | `-c` | Fail (exit 1) when the bundled roots of a partition are not one contiguous chain: a hole between two bundled roots, or a root that no bundled root links to. A bundle that only starts partway through the history stays a `Chain continuity: CAVEAT`. See [Strict Chain Checking](#strict-chain-checking) | No |
 | `--expect-immudb-database` | | Fail (exit 1) unless the immudb anchor is for this database. The immudb signing key identifies a server, not a database, so without this an anchor for another database on the same server also verifies. Requires `--immudb-public-key` (exit 3 without it, since the anchor would otherwise not be checked and the pin never compared) and implies `--require-anchor immudb`, so a bundle with the anchor stripped fails; it cannot be combined with `--require-anchor s3` (exit 3) | No |
 | `--expect-s3-bucket` | | Fail (exit 1) unless the s3 anchor names this bucket. The signed root does not name a bucket, so without this the anchor's bucket is whatever the bundle says (the output then reports `bucket not pinned`). Implies `--require-anchor s3`, so a bundle with the anchor stripped fails; it cannot be combined with `--require-anchor immudb` or `--expect-immudb-database` (exit 3). Because it implies a required s3 anchor, it also needs `--accept-s3-consistency-only`. | No |
 | `--max-anchor-delay` | | Longest an immudb anchor may have been written after its root was sealed (the root's signed `notary_ts_to`): a span such as `24h` or `7d`, at most `365d` (default: `24h`), or `0` for no limit. A transaction that predates its root by more than 5 minutes, or was written later than this, fails (exit 1). The notary may anchor a root late after an anchor outage, so raise it to cover a real outage or a delayed or re-run anchoring. A longer limit lets a holder of the notary signing key backdate a root by that much. Requires `--immudb-public-key` (exit 3 without it) | No |
@@ -218,10 +218,20 @@ mpe audit bundle verify -k notary-2025.pem -k notary-2026.pem bundle.mpeb
 By default a root whose predecessor is not embedded in the bundle yields `Chain continuity: CAVEAT`
 and still exits `0`: a stripped `prev_signed_root` is indistinguishable from a legitimately minimal
 bundle, and a set bundle always carries this caveat for any root whose predecessor was not selected
-into it. Scripts that gate only on the exit code should pass `--require-chain` (`-c`), which turns
-every such caveat into a failure (exit `1`). A single-record bundle from the service embeds its
-predecessor and so passes strict mode; a set bundle with a root whose predecessor lies outside the
-bundle will not.
+into it. Scripts that gate only on the exit code should pass `--require-chain` (`-c`), which requires
+the bundled roots of each partition to form one contiguous chain.
+
+A bundle is a window onto a longer history, so the chain may be open at its old end: strict mode accepts
+the one root of a partition whose predecessor is absent when a bundled root links to it, and reports it
+as the usual `CAVEAT` (exit `0`). A single-record bundle from the service has this shape for any record
+that is not in the partition's first root, so it passes strict mode. Strict mode fails (exit `1`) when:
+
+- there is a hole between two bundled roots: a partition has more than one root with no predecessor in
+  the bundle (a genesis root counts, so a genesis root plus a root whose predecessor is missing is a hole); or
+- a root's predecessor is missing and no bundled root links to it, so nothing ties it to the rest.
+
+A root whose predecessor is signed by a key you did not pin is not counted, and the second check is not
+applied while any root is unpinned: that outcome is exit `4`, not a failure.
 
 `Chain continuity: OK` means at least one link was actually compared. A bundle in which no link could
 be checked (it holds no signed root, or every root claims to be the first, with no `prev_root_id`)
@@ -320,8 +330,8 @@ bundle verify` can print, and whether each one affects the exit code:
 | `Root id: FAIL — ...` | A root is filed under an id that its signed fields do not produce, or the id cannot be recomputed | Yes — forces exit 1 |
 | `Hash algorithm: <alg>` / `Hash algorithm: FAIL — ...` | The algorithm in use / `hash_alg` is mixed within the bundle (spec rule 6) | `FAIL` forces exit 1 |
 | `Chain continuity: OK — chain links verified` | At least one link was compared, and every predecessor present in the bundle linked: hash, partition, `notary_ts_to` and offset ordering | — |
-| `Chain continuity: CAVEAT — <detail>` | A root's `prev_root_id` names a root that is not among the bundle's `signed_roots` (walking the full chain is done by `audit completeness`); or no link was checked at all, because the bundle holds no signed root or every root claims to be the first | No — non-fatal; `--require-chain` elevates only a missing predecessor |
-| `Chain continuity: FAIL — <detail>` | A predecessor that **is** in the bundle did not link (hash mismatch or ordering violated), or two roots name the same predecessor (a fork); or the roots of one partition overlap in their offset ranges or include a second root with no predecessor; or `--require-chain` was given and a predecessor is not embedded | Yes — forces exit 1 |
+| `Chain continuity: CAVEAT — <detail>` | A root's `prev_root_id` names a root that is not among the bundle's `signed_roots` (walking the full chain is done by `audit completeness`); or no link was checked at all, because the bundle holds no signed root or every root claims to be the first | No — non-fatal; `--require-chain` elevates it only when the bundled roots are not one contiguous chain (a hole, or a root nothing links to) |
+| `Chain continuity: FAIL — <detail>` | A predecessor that **is** in the bundle did not link (hash mismatch or ordering violated), or two roots name the same predecessor (a fork); or the roots of one partition overlap in their offset ranges or include a second root with no predecessor; or `--require-chain` was given and the bundled roots are not one contiguous chain (a hole between two bundled roots, or a root that nothing links to) | Yes — forces exit 1 |
 | `Note: record id <id> appears at N positions with identical content ...` | The same record id at several positions with the same leaf hash: a benign producer retry, counted once (spec rule 7) | **No** — informational only |
 | `Record <id>: TAMPERED — (partition P, offset O) is sealed into N different roots ...` | One position appears under more than one signed root, so the roots disagree about it (a forked chain), even if the record content is identical | Yes — forces exit 1 |
 | `Duplicate records: FAIL — ...` | The same record id at several positions with **different** leaf hashes (relabelling or substitution); every position is reported | Yes — forces exit 1 |
