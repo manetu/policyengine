@@ -94,8 +94,9 @@ mpe audit completeness (--last <span> | --from-ts <time> [--to-ts <time>]) \
 | `bundle inspect` | Decode a bundle, its AccessRecords and its root/head payloads for reading. **Non-authoritative: verifies nothing** |
 | `completeness` | Run the online, anchor-authoritative completeness scan across a notary_ts window |
 
-The bundle is a positional argument (`mpe audit bundle verify -k key.pem bundle.mpeb`); omit it or
-pass `-` to read standard input.
+The bundle is a positional argument (`mpe audit bundle verify -k key.pem bundle.mpeb`) or the
+`--bundle` (`-b`) flag (`mpe audit bundle verify -k key.pem --bundle bundle.mpeb`); give it once, not
+both. Omit it or pass `-` to read standard input.
 
 `bundle verify` and `completeness` check different halves of the same tamper-evidence story.
 `bundle verify` proves that a given record, once you already have it, has not been modified.
@@ -127,6 +128,7 @@ from either would let an adversary supply their own key alongside a forged proof
 | Option | Alias | Description | Required |
 |--------|-------|-------------|----------|
 | `--public-key` | `-k` | Path to a PEM file of notary signing public keys, or `-` to read it from standard input. The file may hold one key or a whole **keyring** (several concatenated PEM blocks); **repeat** the flag to pin more files. Pin every key the notary has used (e.g. the retired and the current key across a rotation) — see [Key Rotation](#key-rotation) | Yes |
+| `--bundle` | `-b` | Path to the binary `.mpeb` bundle, as an alternative to the positional argument (the same bundle given both ways is exit `3`). `-` reads standard input; an empty value is exit `3` | No |
 | `--immudb-public-key` |  | Path to PEM-encoded immudb server public key (out-of-band trust root for immudb anchor validation) | No |
 | `--require-anchor` | `-a` | The anchor type (`immudb` or `s3`) that must be present and verifiable; that anchor entirely absent from the bundle, or (immudb only) present without its corresponding public-key flag, fails closed. A root is anchored to exactly one backend, so requiring both types together is rejected outright (exit 3). A required **s3** anchor is checked offline only, so it can be consistent with the bundle but never shown to exist: it is exit 1 unless `--accept-s3-consistency-only` is also given. | No |
 | `--accept-s3-consistency-only` | `-s` | Let a required s3 anchor (`--require-anchor s3`, or `--expect-s3-bucket`, which implies it) pass on consistency alone. The offline check only compares the anchor's `content_digest` with the digest of the bundle's own signed root and never contacts S3, so whoever builds a bundle can attach a consistent anchor to an object that was never written. Without this flag such an anchor is `s3 anchor: FAILED` (exit 1), with the reason and the `aws s3api head-object` command that confirms the object exists. It does not rescue an absent anchor or one that does not bind to the root. | No |

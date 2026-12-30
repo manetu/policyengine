@@ -146,18 +146,6 @@ func runCmd(t *testing.T, args []string) (exitCode int, stdout, stderr string) {
 			return nil
 		},
 	}
-	// The bundle is the positional argument, after the flags; the tests spell
-	// it "--bundle <file>" for readability, so move it to the end.
-	var flagArgs, positional []string
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--bundle" && i+1 < len(args) {
-			positional = append(positional, args[i+1])
-			i++
-			continue
-		}
-		flagArgs = append(flagArgs, args[i])
-	}
-	args = append(flagArgs, positional...)
 	require.NoError(t, cmd.Run(context.Background(), append([]string{"verify"}, args...)))
 
 	var outBuf, errBuf bytes.Buffer

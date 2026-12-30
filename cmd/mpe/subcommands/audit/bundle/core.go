@@ -31,6 +31,11 @@ import (
 
 // Flags registers the mpe audit bundle verify subcommand's flags.
 var Flags = []cli.Flag{
+	&cli.StringFlag{
+		Name:    "bundle",
+		Aliases: []string{"b"},
+		Usage:   "Path to the binary .mpeb bundle, as an alternative to the positional argument (give it once, not both). - or no bundle at all reads standard input",
+	},
 	&cli.StringSliceFlag{
 		Name:    "public-key",
 		Aliases: []string{"k"},
@@ -83,6 +88,8 @@ func Usage() string {
 		"Offline-verifies a Manetu audit verification bundle against out-of-band trust roots.",
 		"",
 		"Usage: mpe audit bundle verify --public-key <key.pem | keyring.pem | -> [--public-key <old-key.pem> ...] [--immudb-public-key <key.pem>] [--require-anchor <immudb|s3>] [--accept-s3-consistency-only] [--require-chain] [--expect-immudb-database <name>] [--expect-s3-bucket <name>] [--max-anchor-delay <span>] [--expect-record-id <id>] [--trusted-now <time>] [<bundle.mpeb> | -]",
+		"       The bundle is the one positional argument, or --bundle (-b) <file>; give it once, not both.",
+		"       - or no bundle reads standard input.",
 		"",
 		"A record is proven by recomputing its leaf hash from the verbatim record bytes",
 		"in the bundle and checking its Merkle inclusion under a signed root; the root",
@@ -314,19 +321,32 @@ func run(cmd *cli.Command, stdout, stderr io.Writer) int {
 	return verifyio.CleanOnlyIfDelivered(result.ExitCode, out, stderr)
 }
 
-// bundleArg returns the bundle path from the command's single positional
-// argument: "" or "-" means standard input. More than one argument is a usage
-// error (a flag value that lost its flag would otherwise be silently taken for,
-// or ignored beside, the bundle).
+// bundleArg returns the bundle path: the --bundle flag, or the command's single
+// positional argument. "" (nothing given) or "-" means standard input. Giving
+// the bundle twice, or more than one positional argument, is a usage error (a
+// flag value that lost its flag would otherwise be silently taken for, or
+// ignored beside, the bundle). A command that does not define --bundle (inspect)
+// never sees it set.
 func bundleArg(cmd *cli.Command, stderr io.Writer) (string, bool) {
-	switch cmd.Args().Len() {
-	case 0:
-		return "", true
-	case 1:
-		return cmd.Args().First(), true
-	default:
+	flagged := cmd.IsSet("bundle")
+	switch n := cmd.Args().Len(); {
+	case n > 1:
 		mustFprintf(stderr, "Error: unexpected argument %q: exactly one bundle file is expected (put all flags before it)\n", cmd.Args().Get(1))
 		return "", false
+	case n == 1 && flagged:
+		mustFprintf(stderr, "Error: unexpected argument %q: give the bundle once, as --bundle or as a single positional argument\n", cmd.Args().First())
+		return "", false
+	case flagged:
+		path := cmd.String("bundle")
+		if path == "" {
+			mustFprintln(stderr, "Error: --bundle was given an empty value; use - for standard input")
+			return "", false
+		}
+		return path, true
+	case n == 1:
+		return cmd.Args().First(), true
+	default:
+		return "", true
 	}
 }
 
