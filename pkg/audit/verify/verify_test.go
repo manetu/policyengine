@@ -503,6 +503,141 @@ func TestChainFork(t *testing.T) {
 	assert.Equal(t, 0, run(t, n, evidencetest.NewBundle(first, a), Options{}).ExitCode)
 }
 
+// forkRoot builds a root of partition p over the records at offsets, chained to a
+// predecessor that is not in the bundle (so the per-link check has nothing to
+// compare), or a genesis root when prev is "".
+func forkRoot(n *evidencetest.Notary, p uint32, prev string, ts int64, ids []string, offsets []int64) *evidencetest.Batch {
+	leaves := make([]evidencetest.Leaf, len(ids))
+	for i := range ids {
+		leaves[i] = evidencetest.Leaf{RecordPB: evidencetest.RecordPB(ids[i], "x"), Offset: offsets[i]}
+	}
+	opts := evidencetest.BatchOpts{Partition: p, NotaryTs: ts}
+	if prev != "" {
+		opts.PrevRootID, opts.PrevRootHash = prev, make([]byte, 48)
+	}
+	return n.BuildBatch(opts, leaves...)
+}
+
+// Only the first root of a partition may start a chain. A second root with no
+// predecessor is a second genesis: the signer started the chain over, whether or
+// not any predecessor is in the bundle and whatever --require-chain says.
+func TestChainSecondGenesis(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	const t0 = int64(1_900_000_000_000)
+	base := forkRoot(n, 0, "", t0, []string{"base-1", "base-2"}, []int64{800, 805})
+	again := forkRoot(n, 0, "", t0+60_000, []string{"again-1"}, []int64{830})
+
+	for name, opts := range map[string]Options{"default": {}, "require chain": {RequireChain: true}} {
+		res := run(t, n, evidencetest.NewBundle(base, again), opts)
+		assert.Equal(t, 1, res.ExitCode, name)
+		assert.Equal(t, ChainFailed, res.ChainStatus, name)
+		assert.Contains(t, res.ChainDetail, "chain fork detected", name)
+		assert.Contains(t, res.ChainDetail, "2 roots have no predecessor", name)
+	}
+
+	// exactly one genesis, but a root that names an absent predecessor is older
+	// than it: the genesis is not the earliest root of its partition
+	older := forkRoot(n, 0, "some-earlier-root", t0-60_000, []string{"older-1"}, []int64{700})
+	res := run(t, n, evidencetest.NewBundle(older, base), Options{})
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+	assert.Contains(t, res.ChainDetail, "a second genesis")
+
+	// controls: a genesis root is fine when it is the earliest, a genesis root in
+	// each of two partitions is fine, and so is a window that starts after it
+	later := forkRoot(n, 0, "some-later-root", t0+60_000, []string{"later-1"}, []int64{900})
+	res = run(t, n, evidencetest.NewBundle(base, later), Options{})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, ChainCaveat, res.ChainStatus)
+	other := forkRoot(n, 1, "", t0+60_000, []string{"other-1"}, []int64{3})
+	assert.Equal(t, 0, run(t, n, evidencetest.NewBundle(base, other), Options{}).ExitCode)
+}
+
+// The covered ranges of the roots that sealed records must not overlap: an offset
+// belongs to exactly one root. The roots here share no sealed position, so only the
+// range check sees it, and a predecessor that is not embedded gives the per-link
+// check nothing to compare.
+func TestChainOverlappingRanges(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	const t0 = int64(1_900_000_000_000)
+	base := forkRoot(n, 0, "", t0, []string{"base-1", "base-2"}, []int64{800, 805})
+
+	// [802, 802] lies inside [800, 805]; so does one that merely touches its end
+	for name, off := range map[string]int64{"inside": 802, "touches the end": 805} {
+		o := forkRoot(n, 0, "ghost", t0+60_000, []string{"overlap-" + name}, []int64{off})
+		res := run(t, n, evidencetest.NewBundle(base, o), Options{})
+		assert.Equal(t, 1, res.ExitCode, name)
+		assert.Equal(t, ChainFailed, res.ChainStatus, name)
+		assert.Contains(t, res.ChainDetail, "overlaps root", name)
+		assert.Contains(t, res.ChainDetail, "(forked chain)", name)
+	}
+
+	// an overlap with the root that reaches furthest is found even when a shorter
+	// root sorts between them
+	short := forkRoot(n, 0, "ghost-a", t0+60_000, []string{"short-1"}, []int64{801})
+	long := forkRoot(n, 0, "ghost-b", t0+120_000, []string{"long-1", "long-2"}, []int64{803, 804})
+	res := run(t, n, evidencetest.NewBundle(base, short, long), Options{})
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+
+	// controls: the next offset is not an overlap, nor is another partition's range
+	next := forkRoot(n, 0, "ghost", t0+60_000, []string{"next-1"}, []int64{806})
+	res = run(t, n, evidencetest.NewBundle(base, next), Options{})
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, ChainCaveat, res.ChainStatus)
+	elsewhere := forkRoot(n, 1, "", t0+60_000, []string{"elsewhere-1"}, []int64{802})
+	assert.Equal(t, 0, run(t, n, evidencetest.NewBundle(base, elsewhere), Options{}).ExitCode)
+}
+
+// A (partition, offset) is sealed into exactly one root. When two roots both hold
+// it, the signed roots disagree about what the position contains, so every record
+// at it is tampered, even a record whose leaf hash and content are identical in
+// both.
+func TestPositionSealedIntoTwoRootsIsTampered(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	const t0 = int64(1_900_000_000_000)
+	base := forkRoot(n, 0, "", t0, []string{"base-1", "base-2"}, []int64{800, 805})
+
+	for name, rec := range map[string]string{"a different record": "position-x", "the same record": "base-2"} {
+		same := forkRoot(n, 0, "ghost", t0+60_000, []string{rec}, []int64{805})
+		res := run(t, n, evidencetest.NewBundle(base, same), Options{})
+		assert.Equal(t, 1, res.ExitCode, name)
+		var atConflict, elsewhere int
+		for _, r := range res.Records {
+			if r.Offset == 805 {
+				atConflict++
+				assert.Equal(t, StatusTampered, r.Status, name)
+				assert.Contains(t, r.Detail, "(partition 0, offset 805) is sealed into 2 different roots", name)
+			} else {
+				elsewhere++
+				assert.Equal(t, StatusVerified, r.Status, name+": a record at another position keeps its verdict")
+			}
+		}
+		assert.Equal(t, 2, atConflict, name)
+		assert.Equal(t, 1, elsewhere, name)
+	}
+
+	// controls: the same offset in another partition is a different position, and a
+	// record that already failed keeps its own failure
+	other := forkRoot(n, 1, "", t0+60_000, []string{"other-1"}, []int64{805})
+	res := run(t, n, evidencetest.NewBundle(base, other), Options{})
+	assert.Equal(t, 0, res.ExitCode)
+
+	bad := forkRoot(n, 0, "ghost", t0+60_000, []string{"position-y"}, []int64{805})
+	b := evidencetest.NewBundle(base, bad)
+	for _, r := range b.Records {
+		if r.RecordId == "position-y" {
+			r.RecordPb = append(append([]byte{}, r.RecordPb...), 0) // altered after sealing
+		}
+	}
+	res = run(t, n, b, Options{})
+	for _, r := range res.Records {
+		if r.RecordID == "position-y" {
+			assert.Equal(t, StatusTampered, r.Status)
+			assert.Contains(t, r.Detail, "leaf hash mismatch", "its own failure is not replaced")
+		}
+	}
+}
+
 // Rule 5 applies to every root in a set bundle, not only the oldest one the
 // retention floor is computed from.
 func TestRetentionPolicyOfANewerRootIsValidated(t *testing.T) {

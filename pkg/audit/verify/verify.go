@@ -449,6 +449,55 @@ func classifyDuplicates(results []RecordResult) []DuplicateID {
 	return out
 }
 
+// flagPositionForks applies the rule that a (partition, offset) is sealed into
+// exactly one root. Two different roots that both cover the same position are a
+// fork, never a benign duplicate: a record resubmitted by a producer lands at a
+// NEW offset. Every still-verified record whose position appears under more than
+// one root id is marked tampered, even when the leaf hash is identical, because
+// the signed roots disagree about what that position holds. Records that already
+// failed keep their own failure. It runs after classifyDuplicates, whose
+// verdicts it leaves alone.
+func flagPositionForks(results []RecordResult) {
+	type position struct {
+		partition uint32
+		offset    int64
+	}
+	rootsAt := map[position]map[string]bool{}
+	for _, r := range results {
+		at := position{r.Partition, r.Offset}
+		if rootsAt[at] == nil {
+			rootsAt[at] = map[string]bool{}
+		}
+		rootsAt[at][r.RootID] = true
+	}
+	for i := range results {
+		r := &results[i]
+		if r.Status != StatusVerified {
+			continue
+		}
+		roots := rootsAt[position{r.Partition, r.Offset}]
+		if len(roots) < 2 {
+			continue
+		}
+		ids := make([]string, 0, len(roots))
+		for id := range roots {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		shown := make([]string, 0, maxDescribedPositions)
+		for j, id := range ids {
+			if j == maxDescribedPositions {
+				shown = append(shown, fmt.Sprintf("and %d more", len(ids)-j))
+				break
+			}
+			shown = append(shown, escapeControl(clip(id)))
+		}
+		r.Status = StatusTampered
+		r.Detail = fmt.Sprintf("(partition %d, offset %d) is sealed into %d different roots (a forked chain): %s",
+			r.Partition, r.Offset, len(roots), strings.Join(shown, ", "))
+	}
+}
+
 func distinctHashes(ps []DuplicatePosition) int {
 	seen := map[string]bool{}
 	for _, p := range ps {
@@ -485,6 +534,106 @@ func orderedRoots(roots map[string]*VerifiedEnvelope) []string {
 	sort.SliceStable(ids, func(i, j int) bool { return roots[ids[i]].Root.GetFromSeq() < roots[ids[j]].Root.GetFromSeq() })
 	return ids
 }
+
+// partitionForkProblems reports the whole-partition rules that the per-link check
+// in verifyChain cannot see, because they hold between roots that need not name
+// each other. Per partition, over the roots that verified:
+//
+//   - the covered ranges [from_seq, to_seq] of the roots that sealed records
+//     (tree_size > 0) must not overlap: an offset belongs to exactly one root;
+//   - at most one root may have an empty prev_root_id (the genesis), and it must
+//     be the earliest root of the partition by notary_ts_to.
+//
+// Two roots naming the same predecessor are the third fork rule; verifyChain
+// checks that one as it walks the links. Every root named here was signed by a
+// pinned key, so each problem is evidence that the signer issued conflicting
+// roots, not a verifier limitation. The result is deterministic and bounded:
+// ids are clipped and the whole list is cut at maxForkProblems.
+func partitionForkProblems(roots map[string]*VerifiedEnvelope) []string {
+	byPartition := map[uint32][]string{}
+	for id, v := range roots {
+		p := v.Root.GetPartition()
+		byPartition[p] = append(byPartition[p], id)
+	}
+	partitions := make([]uint32, 0, len(byPartition))
+	for p := range byPartition {
+		partitions = append(partitions, p)
+	}
+	sort.Slice(partitions, func(i, j int) bool { return partitions[i] < partitions[j] })
+
+	disp := func(id string) string { return escapeControl(clip(id)) }
+	var problems []string
+	for _, p := range partitions {
+		ids := byPartition[p]
+		// Earliest first; the id breaks a tie so the report does not depend on map order.
+		sort.Slice(ids, func(i, j int) bool {
+			a, b := roots[ids[i]].Root, roots[ids[j]].Root
+			if a.GetNotaryTsTo() != b.GetNotaryTsTo() {
+				return a.GetNotaryTsTo() < b.GetNotaryTsTo()
+			}
+			return ids[i] < ids[j]
+		})
+
+		// Overlap: walk the sealing roots by from_seq, remembering the one that reaches furthest.
+		var sealing []string
+		for _, id := range ids {
+			if roots[id].Root.GetTreeSize() > 0 {
+				sealing = append(sealing, id)
+			}
+		}
+		sort.Slice(sealing, func(i, j int) bool {
+			a, b := roots[sealing[i]].Root, roots[sealing[j]].Root
+			if a.GetFromSeq() != b.GetFromSeq() {
+				return a.GetFromSeq() < b.GetFromSeq()
+			}
+			return sealing[i] < sealing[j]
+		})
+		var maxID string
+		var maxTo uint64
+		for _, id := range sealing {
+			r := roots[id].Root
+			if maxID != "" && r.GetFromSeq() <= maxTo {
+				problems = append(problems, fmt.Sprintf("partition %d: root %s [%d, %d] overlaps root %s ending at %d (forked chain)",
+					p, disp(id), r.GetFromSeq(), r.GetToSeq(), disp(maxID), maxTo))
+			}
+			if maxID == "" || r.GetToSeq() > maxTo {
+				maxID, maxTo = id, r.GetToSeq()
+			}
+		}
+
+		// Genesis: only the first root of a partition may start a chain.
+		var genesis []string
+		for _, id := range ids {
+			if roots[id].Root.GetPrevRootId() == "" {
+				genesis = append(genesis, id)
+			}
+		}
+		switch {
+		case len(genesis) > 1:
+			shown := make([]string, 0, maxDescribedPositions)
+			for i, id := range genesis {
+				if i == maxDescribedPositions {
+					shown = append(shown, fmt.Sprintf("and %d more", len(genesis)-i))
+					break
+				}
+				shown = append(shown, disp(id))
+			}
+			problems = append(problems, fmt.Sprintf("partition %d: %d roots have no predecessor (%s); only the first may start a chain",
+				p, len(genesis), strings.Join(shown, ", ")))
+		case len(genesis) == 1 && genesis[0] != ids[0]:
+			problems = append(problems, fmt.Sprintf("partition %d: root %s has no predecessor but is not the earliest root of its partition (a second genesis)",
+				p, disp(genesis[0])))
+		}
+		if len(problems) >= maxForkProblems {
+			return problems[:maxForkProblems]
+		}
+	}
+	return problems
+}
+
+// maxForkProblems bounds how many whole-partition fork findings a detail string
+// carries; a hostile bundle can hold many conflicting roots.
+const maxForkProblems = 8
 
 func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned map[string]bool, requireChain bool) (ChainStatus, string) {
 	hardFail, caveat, unpinnedPrev := false, false, false
@@ -538,9 +687,12 @@ func verifyChain(order []string, roots map[string]*VerifiedEnvelope, unpinned ma
 			fail(id, why)
 		}
 	}
-	switch {
+	switch forks := partitionForkProblems(roots); {
 	case hardFail:
 		return ChainFailed, "one or more root chain links failed (first: " + firstFail + ")"
+	case len(forks) > 0:
+		// Whether or not any predecessor is embedded, and whatever --require-chain says.
+		return ChainFailed, "chain fork detected: " + strings.Join(forks, "; ")
 	case requireChain && caveat:
 		return ChainFailed, "Options.RequireChain: a root's predecessor is not embedded in this bundle"
 	case caveat:
@@ -726,6 +878,7 @@ func VerifyBundle(bundle *notaryv1.VerificationBundle, keys *Keyring, trustedNow
 		res.Records = append(res.Records, verifyRecord(rec, res.Roots, rejected))
 	}
 	res.Duplicates = classifyDuplicates(res.Records)
+	flagPositionForks(res.Records)
 	ids := map[string]bool{}
 	for _, r := range res.Records {
 		if r.RecordID != "" { // a record with no id fails on its own; it is not a distinct id
