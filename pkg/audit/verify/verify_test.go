@@ -638,6 +638,99 @@ func TestPositionSealedIntoTwoRootsIsTampered(t *testing.T) {
 	}
 }
 
+// A bundle is a window onto a longer chain. The service ships a mid-chain root's
+// direct predecessor, whose own predecessor stays outside the bundle, so
+// --require-chain must accept that open old end (a caveat, as without the flag)
+// and fail only on a hole between bundled roots or a root nothing links to.
+// These are the same cases the service's own verifier is tested with.
+func TestRequireChainAcceptsAWindowButNotAGap(t *testing.T) {
+	n := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	const t0 = int64(1_900_000_000_000)
+	var chain []*evidencetest.Batch // r1 .. r5, each naming the one before
+	for i := int64(1); i <= 5; i++ {
+		o := evidencetest.BatchOpts{Partition: 0, NotaryTs: t0 + i*60_000}
+		if i > 1 {
+			p := chain[len(chain)-1]
+			o.PrevRootID, o.PrevRootHash = p.RootID, p.Root.RootHash
+		}
+		chain = append(chain, n.BuildBatch(o, evidencetest.Leaf{RecordPB: evidencetest.RecordPB("r"+string(rune('0'+i)), "x"), Offset: i * 10}))
+	}
+	_, r2, r3, r4, r5 := chain[0], chain[1], chain[2], chain[3], chain[4]
+
+	for name, bs := range map[string][]*evidencetest.Batch{
+		"two roots, the older one's predecessor absent":    {r2, r3},
+		"three roots, the oldest one's predecessor absent": {r3, r4, r5},
+	} {
+		for _, rc := range []bool{false, true} {
+			res := run(t, n, evidencetest.NewBundle(bs...), Options{RequireChain: rc})
+			assert.Equal(t, 0, res.ExitCode, "%s, RequireChain=%v: %s", name, rc, res.ChainDetail)
+			assert.Equal(t, ChainCaveat, res.ChainStatus, "%s, RequireChain=%v", name, rc)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		bs   []*evidencetest.Batch
+		want string
+	}{
+		"a lone root nothing links to":     {[]*evidencetest.Batch{r3}, "no bundled root links to it"},
+		"a hole between two bundled roots": {[]*evidencetest.Batch{r2, r4}, "has a gap"},
+		"a hole after a window":            {[]*evidencetest.Batch{r2, r3, r5}, "has a gap"},
+	} {
+		res := run(t, n, evidencetest.NewBundle(c.bs...), Options{RequireChain: true})
+		assert.Equal(t, 1, res.ExitCode, name)
+		assert.Equal(t, ChainFailed, res.ChainStatus, name)
+		assert.Contains(t, res.ChainDetail, c.want, name)
+		// the CLI renders this option name as --require-chain (output.go)
+		assert.Contains(t, res.ChainDetail, "Options.RequireChain", "the detail names the option: "+name)
+		// without the flag the same bundle is only a caveat
+		assert.Equal(t, ChainCaveat, run(t, n, evidencetest.NewBundle(c.bs...), Options{}).ChainStatus, name)
+	}
+
+	// the genesis root counts as a start: genesis plus a root whose predecessor
+	// is absent is a hole, not a window
+	genesis := n.BuildBatch(evidencetest.BatchOpts{Partition: 1, NotaryTs: t0},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("g1", "x"), Offset: 1})
+	later := n.BuildBatch(evidencetest.BatchOpts{Partition: 1, NotaryTs: t0 + 60_000, PrevRootID: "absent", PrevRootHash: make([]byte, 48)},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("g2", "x"), Offset: 9})
+	res := run(t, n, evidencetest.NewBundle(genesis, later), Options{RequireChain: true})
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+	assert.Contains(t, res.ChainDetail, "partition 1 has a gap")
+
+	// partitions are judged on their own: a window in partition 0 does not excuse
+	// a gap in partition 1, and a window in each is fine
+	other := n.BuildBatch(evidencetest.BatchOpts{Partition: 1, NotaryTs: t0 + 120_000, PrevRootID: later.RootID, PrevRootHash: later.Root.RootHash},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("g3", "x"), Offset: 20})
+	res = run(t, n, evidencetest.NewBundle(r2, r3, genesis, later), Options{RequireChain: true})
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+	assert.Contains(t, res.ChainDetail, "partition 1 has a gap")
+	res = run(t, n, evidencetest.NewBundle(r2, r3, later, other), Options{RequireChain: true})
+	assert.Equal(t, 0, res.ExitCode, res.ChainDetail)
+	assert.Equal(t, ChainCaveat, res.ChainStatus)
+}
+
+// A root signed by an unpinned key cannot be read, so the lone-root test is not
+// applied while one is in the bundle (the exit 4 outcome reports it), and a root
+// whose predecessor is that unpinned root is not counted as an open end.
+func TestRequireChainWithAnUnpinnedRoot(t *testing.T) {
+	retired := evidencetest.NewNotary(7, notaryv1.HashAlgorithm_SHA_384)
+	current := evidencetest.NewNotary(9, notaryv1.HashAlgorithm_SHA_384)
+	const t0 = int64(1_900_000_000_000)
+	old := retired.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: t0},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("old", "x"), Offset: 1})
+	stray := current.BuildBatch(evidencetest.BatchOpts{Partition: 0, NotaryTs: t0 + 120_000, PrevRootID: "absent", PrevRootHash: make([]byte, 48)},
+		evidencetest.Leaf{RecordPB: evidencetest.RecordPB("stray", "x"), Offset: 30})
+
+	// control: with every key pinned, a lone root nothing links to is a gap
+	res := verifyWith(t, evidencetest.NewBundle(stray), keyring(t, retired, current), Options{RequireChain: true})
+	assert.Equal(t, ChainFailed, res.ChainStatus)
+	assert.Contains(t, res.ChainDetail, "no bundled root links to it")
+
+	// with the retired key not pinned the same root is not judged: cannot verify, not tampering
+	res = verifyWith(t, evidencetest.NewBundle(old, stray), keyring(t, current), Options{RequireChain: true})
+	assert.Equal(t, ExitUnknownKey, res.ExitCode)
+	assert.Equal(t, ChainCaveat, res.ChainStatus, res.ChainDetail)
+}
+
 // Rule 5 applies to every root in a set bundle, not only the oldest one the
 // retention floor is computed from.
 func TestRetentionPolicyOfANewerRootIsValidated(t *testing.T) {
