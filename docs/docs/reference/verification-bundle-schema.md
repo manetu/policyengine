@@ -135,6 +135,8 @@ If a record id occurs at more than one position in the bundle (rule 7): when eve
 
 *Chain.* A root with an empty `prev_root_id` is a genesis root. Otherwise, if its predecessor is present in `signed_roots`, it must link: `prev_root_hash` equals the predecessor's `root_hash`, both are in the same partition, `notary_ts_to` strictly increases, and `from_seq` exceeds the predecessor's `to_seq` (equal only for a heartbeat, `tree_size` 0; a root whose predecessor is a never-sealed heartbeat is exempt, since no offset precedes it). Two roots that name the same `prev_root_id` are a fork and also **fail** the chain, even when that predecessor is not in the bundle. A violation **fails** the chain. If the predecessor is *not* in the bundle the link cannot be checked offline; that is a **caveat**, not a failure (walking the full chain is the job of `mpe audit completeness`). `--require-chain` turns every such caveat into a failure. Roots are checked in order of `from_seq`, so output never depends on map iteration order.
 
+*Partition rules.* Regardless of links, per partition: at most one root has an empty `prev_root_id` and it is the earliest by `notary_ts_to`; the `[from_seq, to_seq]` ranges of roots with `tree_size` > 0 do not overlap; and a `(partition, offset)` appears under one root only, otherwise the records at it are tampered. Any breach fails the chain.
+
 *Retention floor.* Determine the authorized retention floor from the root's signed `retention` policy:
 
 - absent, or `RETAIN_ALL`: floor 0 (no deletion is authorized);

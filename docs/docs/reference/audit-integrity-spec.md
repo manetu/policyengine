@@ -468,6 +468,19 @@ A root has at most one successor: if two roots in the bundle name the same `prev
 verifier MUST fail the chain whether or not the predecessor is in the bundle. Only the holder of the signing key can sign
 both branches.
 
+Three more rules hold per partition, over the roots in the bundle, and need no link between the roots they compare. A
+verifier MUST fail the chain on any of them, whether or not any predecessor is in the bundle and whatever `--require-chain`
+says:
+
+- **One genesis.** At most one root has an empty `prev_root_id`, and it MUST be the earliest root of the partition by
+  `notary_ts_to` (ties by root id). A second root with no predecessor is a second genesis: the chain was started over.
+- **No overlapping ranges.** The `[from_seq, to_seq]` ranges of the roots that sealed records (`tree_size` > 0), compared as
+  unsigned integers, MUST NOT overlap. An offset belongs to exactly one root.
+- **One root per position.** A `(partition, offset)` is sealed into exactly one root. If records in the bundle show the same
+  position under more than one root id, every still-verified record at that position is **tampered**, even when their leaf
+  hashes are identical: the signed roots disagree about what the position holds. A producer retry lands at a new offset, so
+  it never triggers this rule.
+
 A *forward jump* in offsets is not an anomaly (see [Covered range](#covered-range)); an overlap or regression is.
 
 Roots are processed in order of `from_seq` (ties by root id), so the outcome never depends on map iteration order.
