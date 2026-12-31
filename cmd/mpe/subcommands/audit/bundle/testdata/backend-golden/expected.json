@@ -23,19 +23,110 @@
       "args" : [ ],
       "doc" : "offsets above 2^53 and the largest partition number the bundles exercise (2^31-1)"
     },
+    "forked-chain" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-base: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=800)\nRecord golden-child: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=810)\nRecord golden-fork-a: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=820)\nRoot signature: OK\nChain continuity: FAIL — chain fork detected: partition 3: roots \"RWVwlbB54-ZeywfDRkdiLnsCKgSlpazoiytxAvJPhzp1ey2UJ2v5klG6vgFHuFGE\", \"jCYjYSvz7KyiW74epCF4nuq42qG9467c82dREO2FVe1KVvVUlo72H2GW9L-R0poB\" all claim predecessor \"g_Vi2tfJPKyQ1fvrndSLIVHv93NvE0aUYVNPdIr2ZUdoCiMbsB5OUNhYb_2ld5m-\" (forked chain)\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\nRequested ids: OK — all 3 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 3 of 3 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "two roots claim the same predecessor; their offset ranges are disjoint"
+    },
+    "heartbeat-never-sealed" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-first: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=0)\nRoot signature: OK\nChain continuity: OK — chain links verified\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a genesis heartbeat over the -1 sentinel, then the first batch at offset 0: the sentinel is not a sealed offset"
+    },
+    "heartbeat-not-reasserting" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-base: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=800)\nRecord golden-after-heartbeat: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=807)\nRoot signature: OK\nChain continuity: FAIL — one or more root chain links failed (first: root W0MK0pKY7R_ejdGay-aDfu1qkNmlmUoxInzV64UuQY9pGMX4X0B0yIq4czJdSlGb: chain ordering violated: heartbeat covered_range {806,806} does not re-assert its predecessor's to_seq 805)\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 3 skipped across 3 roots\nRequested ids: OK — all 2 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 2 of 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a heartbeat whose covered range is not its predecessor's to_seq"
+    },
     "immudb-mismatched-root" : {
       "exit_code" : 1,
-      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: FAILED — 0 verified, 0 consistent, 1 failed, 0 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [immudb tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] immudb database 'goldendb' tx_id=7  # tx_hash=d2627c46c555f745f9f731dfd5036537a157719c3ea36fb14e5737ac67dfbe56 inclusion_proof_len=0\n",
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: FAILED — 0 verified, 0 consistent, 1 failed, 0 skipped across 1 root\n  immudb proof failed: entry_hash_invalid (anchor does not commit to bundle root_id/signed root)\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [immudb tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] immudb database 'goldendb' tx_id=7  # tx_hash=3e89474a1c26a2ca39ff51884e681b0bc88e92b5e32266effe0934459a477f92 inclusion_proof_len=0\nNOTICE: the bucket, key, version-id and immudb database/tx_id above come from the bundle's unsigned anchor refs. Compare them with the anchor configured for this deployment before trusting what they return; an attacker-supplied bundle can name its own bucket or database.\n",
       "stderr" : "",
       "args" : [ "--immudb-public-key", "immudb-public-key.pem" ],
       "doc" : "a genuine immudb anchor that commits to a different root"
     },
     "immudb-verified" : {
       "exit_code" : 0,
-      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: VERIFIED — 1 verified, 0 consistent, 0 failed, 0 skipped across 1 root\n  immudb anchor verified for all 1 root(s); immudb database not pinned (no expected database supplied)\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [immudb tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] immudb database 'goldendb' tx_id=7  # tx_hash=47fb1da247aeda7fa7bb4e28ede0ae68d3b642f66a075b60e7b003d2c15a3a1a inclusion_proof_len=0\n",
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: VERIFIED — 1 verified, 0 consistent, 0 failed, 0 skipped across 1 root\n  immudb anchor verified for all 1 root(s); immudb database not pinned (no expected database supplied)\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [immudb tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] immudb database 'goldendb' tx_id=7  # tx_hash=8175c100423422205db52a441c39e6a66112191f7072bf24ad732f528ddfc358 inclusion_proof_len=0\nNOTICE: the bucket, key, version-id and immudb database/tx_id above come from the bundle's unsigned anchor refs. Compare them with the anchor configured for this deployment before trusting what they return; an attacker-supplied bundle can name its own bucket or database.\n",
       "stderr" : "",
       "args" : [ "--immudb-public-key", "immudb-public-key.pem", "--require-anchor", "immudb" ],
       "doc" : "immudb anchor: entry hash, ALH binding and signed state"
+    },
+    "missing-predecessor" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-child: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=810)\nRoot signature: OK\nChain continuity: CAVEAT — a root's predecessor is outside this bundle; its link cannot be checked offline\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "the predecessor root is not embedded: a caveat without --require-chain"
+    },
+    "overlapping-ranges" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-base: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=800)\nRecord golden-overlap: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=802)\nRoot signature: OK\nChain continuity: FAIL — chain fork detected: partition 3: root \"iAppCspgK2v2qWskwmaYIwU7pitbDXodqzXqLNKIXAf3c9b-MbygvPvFh81kF6k4\" [802, 802] overlaps root \"g_Vi2tfJPKyQ1fvrndSLIVHv93NvE0aUYVNPdIr2ZUdoCiMbsB5OUNhYb_2ld5m-\" ending at 805 (forked chain)\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\nRequested ids: OK — all 2 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 2 of 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "two roots cover overlapping offset ranges but share no sealed position"
+    },
+    "position-conflict" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-base-2: TAMPERED ((partition 3, offset 805) is sealed into 2 different roots (a forked chain): \"g_Vi2tfJPKyQ1fvrndSLIVHv93NvE0aUYVNPdIr2ZUdoCiMbsB5OUNhYb_2ld5m-\", \"w5uTpfnRNrP0oEvOeZNKbopQoKNu9fFLfs9gEXBf6GU1-USuDLlyJsIGCaFre121\"; merkle=OK, partition=3 offset=805)\nRecord golden-position: TAMPERED ((partition 3, offset 805) is sealed into 2 different roots (a forked chain): \"g_Vi2tfJPKyQ1fvrndSLIVHv93NvE0aUYVNPdIr2ZUdoCiMbsB5OUNhYb_2ld5m-\", \"w5uTpfnRNrP0oEvOeZNKbopQoKNu9fFLfs9gEXBf6GU1-USuDLlyJsIGCaFre121\"; merkle=OK, partition=3 offset=805)\nRoot signature: OK\nChain continuity: FAIL — chain fork detected: partition 3: root \"w5uTpfnRNrP0oEvOeZNKbopQoKNu9fFLfs9gEXBf6GU1-USuDLlyJsIGCaFre121\" [805, 805] overlaps root \"g_Vi2tfJPKyQ1fvrndSLIVHv93NvE0aUYVNPdIr2ZUdoCiMbsB5OUNhYb_2ld5m-\" ending at 805 (forked chain)\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\nRequested ids: OK — all 2 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 0 of 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "one (partition, offset) is sealed into two roots: both records are tampered"
+    },
+    "relative-retention" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-retention: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=850)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a P6M retention root inside its window"
+    },
+    "relative-retention-expired" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-expired: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=850)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nRetention floor: WARNING — a root's notary_ts_to is below its authorized floor\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a P30D retention root older than the floor: a warning, not a failure"
+    },
+    "require-chain" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-child: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=810)\nRoot signature: OK\nChain continuity: FAIL — --require-chain: partition 3: the predecessor of root \"RWVwlbB54-ZeywfDRkdiLnsCKgSlpazoiytxAvJPhzp1ey2UJ2v5klG6vgFHuFGE\" is not embedded and no bundled root links to it\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ "--require-chain" ],
+      "doc" : "the same bundle with --require-chain: the caveat is a failure"
+    },
+    "require-chain-gap" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-base: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=800)\nRecord golden-grand: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=825)\nRoot signature: OK\nChain continuity: FAIL — --require-chain: partition 3 has a gap: roots \"99N2Dr5HFRpD-xgYK07b1VYElwWppFkCIm4-RKTBdMAZSCM9_JfWjJtNnUoNN3cB\", \"g_Vi2tfJPKyQ1fvrndSLIVHv93NvE0aUYVNPdIr2ZUdoCiMbsB5OUNhYb_2ld5m-\" have no predecessor in this bundle\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\nRequested ids: OK — all 2 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 2 of 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ "--require-chain" ],
+      "doc" : "--require-chain on a bundle with a hole: the root between base and grand is not shipped, so two bundled roots have no predecessor in the bundle"
+    },
+    "require-chain-mid-chain" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-child: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=810)\nRecord golden-grand: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=825)\nRoot signature: OK\nChain continuity: CAVEAT — a root's predecessor is outside this bundle; its link cannot be checked offline\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\nRequested ids: OK — all 2 declared requested_ids present (declaration is unsigned)\nAll 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ "--require-chain" ],
+      "doc" : "--require-chain on a window onto a longer chain: the oldest bundled root names a predecessor outside the bundle, and a bundled root links to it, so it stays a caveat"
+    },
+    "retention-unevaluable" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-bad-retention: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=850)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nRetention floor: ERROR — retention policy could not be evaluated; treated as a verification failure\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a signed retention duration that does not parse fails closed"
+    },
+    "rotated-keyring" : {
+      "exit_code" : 0,
+      "stdout" : "Record golden-old-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=700)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ "--public-key", "retired-notary-public-key.pem" ],
+      "doc" : "the same bundle with the retired key pinned beside the current one"
     },
     "s3-consistency-only-refused" : {
       "exit_code" : 1,
@@ -46,17 +137,24 @@
     },
     "s3-mismatched-root" : {
       "exit_code" : 1,
-      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: FAILED — 0 verified, 0 consistent, 1 failed, 0 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: FAILED — 0 verified, 0 consistent, 1 failed, 0 skipped across 1 root\n  s3 object content_digest does not match this bundle's signed root (anchor may belong to a different bundle)\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
       "stderr" : "",
       "args" : [ "--require-anchor", "s3", "--accept-s3-consistency-only" ],
       "doc" : "s3 anchor bound to a different root (with the opt-in, so the failure is the mismatch)"
     },
     "s3-verified" : {
       "exit_code" : 0,
-      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: CONSISTENT — 0 verified, 1 consistent, 0 failed, 0 skipped across 1 root\n  CAVEAT: s3 anchor evidence is consistency-only. The digest was compared with one derived from this bundle's own root, S3 was not contacted, and the object's existence, version and Object-Lock are NOT confirmed offline; confirm online with the lookup command below.\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [s3 tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] aws s3api head-object --bucket 'golden-audit-roots' --key 'roots/3/0000001780000000123-tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX.pb' --version-id 'golden-v1'\n",
+      "stdout" : "Record golden-rec-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=100)\nRoot signature: OK\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: CONSISTENT — 0 verified, 1 consistent, 0 failed, 0 skipped across 1 root\n  CAVEAT: s3 anchor evidence is consistency-only. The digest was compared with one derived from this bundle's own root, S3 was not contacted, and the object's existence, version and Object-Lock are NOT confirmed offline; confirm online with the lookup command below.\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nAll 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n\nAnchor verification commands:\n  [s3 tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX] aws s3api head-object --bucket 'golden-audit-roots' --key 'roots/3/0000001780000000123-tN5Se7EozzvCUlTkCima9wNCUKy9Vv7KtL_POXFWDhNNjVUcvtQAUOkQomhycKtX.pb' --version-id 'golden-v1'\nNOTICE: the bucket, key, version-id and immudb database/tx_id above come from the bundle's unsigned anchor refs. Compare them with the anchor configured for this deployment before trusting what they return; an attacker-supplied bundle can name its own bucket or database.\n",
       "stderr" : "",
       "args" : [ "--require-anchor", "s3", "--accept-s3-consistency-only" ],
       "doc" : "s3 anchor: content_digest binds to the signed root envelope; the offline check shows consistency only, so a required anchor passes only with --accept-s3-consistency-only"
+    },
+    "second-genesis" : {
+      "exit_code" : 1,
+      "stdout" : "Record golden-base: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=800)\nRecord golden-genesis-2: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=830)\nRoot signature: OK\nChain continuity: FAIL — chain fork detected: partition 3: 2 roots have no predecessor (\"g_Vi2tfJPKyQ1fvrndSLIVHv93NvE0aUYVNPdIr2ZUdoCiMbsB5OUNhYb_2ld5m-\", \"s8-IjsiIWN4Bhii-hUcTnmYJ2ImZqIOgxkMZbNKOJHEW7hCFdGQWgeqAKMOhXZ2R\"); only the first may start a chain\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 2 skipped across 2 roots\nRequested ids: OK — all 2 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 2 of 2 bundled records verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "a later root of the partition claims to have no predecessor"
     },
     "set-heartbeat" : {
       "exit_code" : 0,
@@ -99,6 +197,20 @@
       "stderr" : "",
       "args" : [ ],
       "doc" : "signed tree_size altered; the root signature no longer verifies"
+    },
+    "unpinned-key" : {
+      "exit_code" : 4,
+      "stdout" : "Record golden-old-1: CANNOT VERIFY (cannot verify: the record's signed root was signed by a key that is not in the pinned keyring (key-id mismatch, possible key rotation); partition=3 offset=700)\nRoot signature: CANNOT VERIFY (key-id mismatch, possible key rotation)\n  key-id mismatch: cannot verify root N6LMY8Z7p4qAR4Ws3ebOjayqDWj3APf_d-HDKbh9XZBK0fmghb0J5KJiubV9RkUp, signed by key 97e04485fae28fea, which is not in your pinned keyring (pinned: 17f07bd69b4674ac). This may be a normal key rotation: obtain the retired keys (the notary keyring route or export file, see verification-runbook.md) and re-run with --public-key for each. If no rotation is known to have happened, treat this as a possible forgery.\n  Key ids this bundle needs: 97e04485fae28fea\nChain continuity: CAVEAT — no chain link was checked: every root claims genesis (no prev_root_id), so continuity with earlier roots is not shown\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 0 skipped across 0 roots\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 0 skipped across 0 roots\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 0 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ ],
+      "doc" : "the root is signed by a key that is not pinned: cannot verify (exit 4), not tampering"
+    },
+    "unpinned-predecessor-require-chain" : {
+      "exit_code" : 4,
+      "stdout" : "Record golden-new-1: VERIFIED (leaf hash and merkle inclusion under the signed root verified; merkle=OK, partition=3 offset=701)\nRoot signature: CANNOT VERIFY (key-id mismatch, possible key rotation)\n  key-id mismatch: cannot verify root N6LMY8Z7p4qAR4Ws3ebOjayqDWj3APf_d-HDKbh9XZBK0fmghb0J5KJiubV9RkUp, signed by key 97e04485fae28fea, which is not in your pinned keyring (pinned: 17f07bd69b4674ac). This may be a normal key rotation: obtain the retired keys (the notary keyring route or export file, see verification-runbook.md) and re-run with --public-key for each. If no rotation is known to have happened, treat this as a possible forgery.\n  Key ids this bundle needs: 97e04485fae28fea\n  1 of 1 bundled record(s) verified; the rest sit under a root signed by an unpinned key.\nChain continuity: CAVEAT — a root's predecessor is signed by a key you did not pin; its link cannot be checked until that key is pinned\nimmudb anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\ns3 anchor: SKIPPED — 0 verified, 0 consistent, 0 failed, 1 skipped across 1 root\nRequested ids: OK — all 1 declared requested_ids present (declaration is unsigned)\nBundle NOT fully verified: 1 of 1 bundled record verified\nNote: a bundle does not prove completeness — it cannot show that no records were omitted. Use `mpe audit completeness` against the anchor for that.\n",
+      "stderr" : "",
+      "args" : [ "--require-chain" ],
+      "doc" : "the record's root verifies, its predecessor is signed by an unpinned key: --require-chain keeps this at exit 4"
     },
     "unsealed" : {
       "exit_code" : 1,

@@ -69,6 +69,22 @@ matters to the retention floor.) The extra arguments are in the last column.
 | `s3-verified`              | s3 anchor: `content_digest` binds to the signed root envelope | 0 | `--require-anchor s3 --accept-s3-consistency-only` |
 | `s3-consistency-only-refused` | the same consistent s3 anchor, required without the opt-in: it cannot be shown to exist offline, so it fails | 1 | `--require-anchor s3` |
 | `s3-mismatched-root`       | s3 anchor bound to a different root (with the opt-in, so the failure is the mismatch) | 1 | `--require-anchor s3 --accept-s3-consistency-only` |
+| `unpinned-key` | a root signed by a key that is not pinned: cannot verify (possible key rotation) | 4 |  |
+| `rotated-keyring` | the same bundle with the retired key pinned too (a keyring) | 0 | `--public-key retired-notary-public-key.pem` |
+| `unpinned-predecessor-require-chain` | a root whose predecessor is signed by an unpinned key: a chain caveat, and it stays exit 4 under `--require-chain` | 4 | `--require-chain` |
+| `missing-predecessor` | a root whose predecessor is outside the bundle: a chain caveat | 0 |  |
+| `require-chain` | the same bundle under `--require-chain`: the predecessor is not embedded and no bundled root links to it, so it fails | 1 | `--require-chain` |
+| `require-chain-mid-chain` | a window onto a longer chain: stays a caveat under `--require-chain` | 0 | `--require-chain` |
+| `require-chain-gap` | a hole between two bundled roots: fails under `--require-chain` | 1 | `--require-chain` |
+| `forked-chain` | two roots claim the same predecessor (a chain fork) | 1 |  |
+| `second-genesis` | a second root of a partition claims genesis | 1 |  |
+| `overlapping-ranges` | two roots of a partition seal overlapping offset ranges | 1 |  |
+| `position-conflict` | one position sealed into two roots | 1 |  |
+| `heartbeat-not-reasserting` | a heartbeat whose covered range does not re-assert its predecessor's | 1 |  |
+| `heartbeat-never-sealed` | a heartbeat over the `-1` never-sealed sentinel, which is exempt | 0 |  |
+| `relative-retention` | a root with a relative (`P6M`) retention that is satisfied | 0 |  |
+| `relative-retention-expired` | a `P30D` retention root older than its floor: a warning, not a failure | 0 |  |
+| `retention-unevaluable` | a signed retention duration that does not parse fails closed | 1 |  |
 
 Notes on reading them:
 
