@@ -361,13 +361,11 @@ func TestBackendGoldenBundlesThroughTheLibrary(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &exp))
 	require.NotEmpty(t, exp.Cases)
 
-	kr, err := NewKeyring(goldenKey(t, "notary-public-key.pem"))
-	require.NoError(t, err)
-
 	for name, c := range exp.Cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var opts Options
+			keys := []interface{}{goldenKey(t, "notary-public-key.pem")}
 			for i := 0; i < len(c.Args); i++ {
 				switch c.Args[i] {
 				case "--immudb-public-key":
@@ -378,10 +376,18 @@ func TestBackendGoldenBundlesThroughTheLibrary(t *testing.T) {
 					i++
 				case "--accept-s3-consistency-only":
 					opts.AcceptS3ConsistencyOnly = true
+				case "--require-chain":
+					opts.RequireChain = true
+				case "--public-key":
+					// An extra pinned key (a keyring), as repeating the flag does on the CLI.
+					keys = append(keys, goldenKey(t, c.Args[i+1]))
+					i++
 				default:
 					t.Fatalf("unsupported golden argument %q", c.Args[i])
 				}
 			}
+			kr, err := NewKeyring(keys...)
+			require.NoError(t, err)
 			data, err := os.ReadFile(filepath.Join(goldenBundleDir, name, "bundle.mpeb"))
 			require.NoError(t, err)
 			b, err := DecodeBundle(data)
